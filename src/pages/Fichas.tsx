@@ -34,7 +34,7 @@ function spent(visits: Appointment[]) {
 
 function portrait(visits: Appointment[]) {
   for (const item of visits) {
-    const photo = visitPhoto(item, 'antes') || visitPhoto(item, 'despues')
+    const photo = visitPhoto(item, 'despues') || visitPhoto(item, 'antes')
     if (photo) return photo
   }
   return ''

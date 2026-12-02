@@ -15,6 +15,7 @@ import {
   type Appointment,
   type AppState,
   type CashClose,
+  type CashCount,
   type Attendance,
   type CashDeposit,
   type CatalogItem,
@@ -87,6 +88,7 @@ function lightweight(state: AppState): AppState {
       report: item.report ? { ...item.report, photos: item.report.photos?.map((photo) => light(photo) ?? '') } : item.report,
     })),
     products: state.products?.map((item) => ({ ...item, image: light(item.image) ?? '' })),
+    deposits: state.deposits?.map((item) => (item.photo ? { ...item, photo: light(item.photo) ?? '' } : item)),
   }
 }
 
@@ -462,7 +464,7 @@ type Store = {
   saveTask: (task: Omit<Task, 'createdAt'> & { createdAt?: string }) => Result<Task>
   setTaskStatus: (id: string, status: TaskStatus) => Result<Task>
   removeTask: (id: string) => Result<null>
-  closeCash: (input: { date: string; opening: number; counted: number; note: string }) => Result<CashClose>
+  closeCash: (input: { date: string; opening: number; counted: number; note: string; count?: CashCount; slips?: ops.SlipInput[] }) => Result<CashClose>
   recordDeposit: (input: { date: string; amount: number; bank: string; reference: string; note: string }) => Result<CashDeposit>
   removeDeposit: (id: string) => Result<null>
   recordEmployeePurchase: (input: Omit<Parameters<typeof ops.recordEmployeePurchase>[1], 'userId'>) => Result<Sale>

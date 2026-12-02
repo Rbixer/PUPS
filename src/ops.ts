@@ -6,8 +6,11 @@ import type {
   AppState,
   Attendance,
   CashClose,
+  CashCount,
   CashDeposit,
   CashSplit,
+  CloseSlip,
+  DepositKind,
   CatalogItem,
   ExpenseArea,
   FixedCost,
@@ -259,6 +262,15 @@ export type SaleInput = {
   date?: string
   userId?: string
   invoiced?: boolean
+  /** NIT del cliente; vacío es consumidor final. */
+  nit?: string
+}
+
+/** NIT en mayúsculas y sin espacios ni guiones sobrantes; sin nada es consumidor final. */
+export function cleanNit(value?: string) {
+  const nit = (value ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
+  if (!nit || nit === 'CF') return 'CF'
+  return nit.length > 1 ? `${nit.slice(0, -1)}-${nit.slice(-1)}` : nit
 }
 
 export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
@@ -273,6 +285,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
   const number = nextSerial(state.sales ?? [], 'VEN', state.counters?.VEN)
   const moves: StockMove[] = []
   const lines: Sale['lines'] = []
+  const seller = state.users.find((user) => user.id === input.userId)?.name ?? ''
   for (const line of wanted) {
     if (!Number.isFinite(line.price) || line.price < 0) return fail(`El precio de ${line.name || 'una línea'} no es válido.`)
     if (line.productId) {
@@ -282,7 +295,15 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
       if (line.qty > item.stock) return fail(`Solo quedan ${item.stock} de ${item.name}.`)
       const move = shift(products, item.id, -line.qty, 'venta', number, input.clientName.trim() || 'Mostrador', date)
       if (move) moves.push(move)
-      lines.push({ productId: item.id, name: item.name, qty: line.qty, price: line.price, cost: item.cost })
+      const changed = round2(item.price) !== line.price
+      lines.push({
+        productId: item.id,
+        name: item.name,
+        qty: line.qty,
+        price: line.price,
+        cost: item.cost,
+        ...(changed ? { listPrice: round2(item.price), priceBy: input.userId, priceByName: seller } : {}),
+      })
     } else {
       if (!line.name) return fail('Cada servicio necesita un nombre.')
       lines.push({ name: line.name, qty: line.qty, price: line.price })
@@ -301,6 +322,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     at: new Date().toISOString(),
     channel: 'mostrador',
     clientName: client,
+    nit: cleanNit(input.nit),
     phone: input.phone.trim() ? normalizePhone(input.phone) : '',
     lines,
     discount,
@@ -311,6 +333,9 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     userId: input.userId,
     invoiced: Boolean(input.invoiced),
   }
+  const repriced = lines
+    .filter((line) => line.listPrice !== undefined)
+    .map((line) => `Precio modificado por ${line.priceByName || 'el vendedor'}: ${line.name} de ${money(line.listPrice ?? 0)} a ${money(line.price)}`)
   const movement: Movement = {
     id: newId(),
     type: 'ingreso',
@@ -318,7 +343,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     concept: client ? `Venta ${number} · ${client}` : `Venta ${number}`,
     amount: total,
     method: input.method,
-    notes: [lineSummary(lines), discount ? `Descuento ${money(discount)}` : ''].filter(Boolean).join('\n'),
+    notes: [lineSummary(lines), discount ? `Descuento ${money(discount)}` : '', ...repriced].filter(Boolean).join('\n'),
     document: sale.document,
     category: 'Venta de mostrador',
     saleId: sale.id,
@@ -1210,10 +1235,11 @@ export type CashSummary = {
 }
 
 /** Cobros de venta o de servicio, separados por factura. Las devoluciones restan; aportes y préstamos no entran. */
-export function cashSplit(movements: Movement[]): CashSplit {
+export function cashSplit(movements: Movement[], only?: string): CashSplit {
   const split: CashSplit = { facturado: { ventas: 0, servicios: 0 }, sinFactura: { ventas: 0, servicios: 0 } }
   for (const item of movements) {
     if (item.method === 'Pedido') continue
+    if (only && item.method !== only) continue
     const refund = item.type === 'egreso' && Boolean(item.reverses && item.saleId)
     if (item.type === 'egreso' && !refund) continue
     const kind = item.saleId ? 'ventas' : item.folio != null || !item.category || item.category === 'Servicio' ? 'servicios' : null
@@ -1224,13 +1250,48 @@ export function cashSplit(movements: Movement[]): CashSplit {
   return split
 }
 
+export type MethodRow = { method: string; ventas: number; servicios: number; otros: number; egresos: number; neto: number }
+
+/** Cobros y salidas de cada forma de pago (efectivo, tarjeta, transferencia…) separados en ventas, servicios y otros ingresos. */
+export function methodBreakdown(movements: Movement[]): MethodRow[] {
+  const rows = new Map<string, MethodRow>()
+  for (const method of ['Efectivo', 'Tarjeta', 'Transferencia']) rows.set(method, { method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 })
+  for (const item of movements) {
+    if (item.method === 'Pedido' || item.method === PETTY_CASH) continue
+    const row = rows.get(item.method) ?? { method: item.method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 }
+    const refund = item.type === 'egreso' && Boolean(item.reverses && item.saleId)
+    if (item.type === 'egreso' && !refund) row.egresos = round2(row.egresos + item.amount)
+    else {
+      const kind = item.saleId ? 'ventas' : item.folio != null || !item.category || item.category === 'Servicio' ? 'servicios' : 'otros'
+      row[kind] = round2(row[kind] + (refund ? -item.amount : item.amount))
+    }
+    row.neto = round2(row.ventas + row.servicios + row.otros - row.egresos)
+    rows.set(item.method, row)
+  }
+  return [...rows.values()].sort((a, b) => (a.method === 'Efectivo' ? -1 : b.method === 'Efectivo' ? 1 : a.method.localeCompare(b.method)))
+}
+
+/** Billetes (Q) que se cuentan en el corte. */
+export const BILLS = [200, 100, 50, 20, 10, 5, 1] as const
+/** Monedas (Q) que se cuentan aparte de los billetes. */
+export const COINS = [1, 0.5, 0.25, 0.1, 0.05] as const
+
+export const emptyCount = (): CashCount => ({ bills: {}, coins: {} })
+
+export function countTotals(count?: CashCount) {
+  const sum = (part: Record<string, number> | undefined) => round2(Object.entries(part ?? {}).reduce((total, [value, qty]) => total + Number(value) * (qty || 0), 0))
+  const bills = sum(count?.bills)
+  const coins = sum(count?.coins)
+  return { bills, coins, total: round2(bills + coins) }
+}
+
 /** Corte anterior al día, el primer día que cubre el siguiente y con cuánto efectivo arranca. */
 export function cashPeriod(state: Pick<AppState, 'cashCloses' | 'settings'>, date: string) {
   const previous = (state.cashCloses ?? []).filter((item) => item.date < date).sort((a, b) => b.date.localeCompare(a.date))[0]
   return {
     previous,
     from: previous ? addDays(previous.date, 1) : date,
-    opening: previous ? previous.counted : (state.settings.cashFloat ?? 0),
+    opening: previous ? round2(previous.counted - (previous.depositedAtClose ?? 0)) : (state.settings.cashFloat ?? 0),
   }
 }
 
@@ -1287,18 +1348,89 @@ export function cashSummary(
 }
 
 /** Cierra de un golpe todos los días desde el corte anterior; arranca con el efectivo que ese corte contó. */
-export function closeCash(state: AppState, input: { date: string; opening: number; counted: number; note: string; userId?: string }): Op<CashClose> {
+export type SlipInput = {
+  kind: DepositKind
+  accountId: string
+  reference: string
+  amount: number
+  /** Foto o archivo de la boleta. */
+  photo?: string
+  /** Motivo cuando ese tipo no se deposita en este corte. */
+  reason?: string
+}
+
+/** Cuentas que se ofrecen para cada tipo de depósito. */
+export function accountsFor(settings: Pick<AppState['settings'], 'bankAccounts'>, kind: DepositKind) {
+  return (settings.bankAccounts ?? []).filter((item) => item.active && (item.use === kind || item.use === 'ambas'))
+}
+
+export function closeCash(
+  state: AppState,
+  input: { date: string; opening: number; counted: number; note: string; userId?: string; count?: CashCount; slips?: SlipInput[] },
+): Op<CashClose> {
   if (closedOn(state, input.date)) return fail('Ese día ya tiene corte.')
   if (input.date > isoDate()) return fail('No se puede cerrar un día que todavía no llega.')
   const period = cashPeriod(state, input.date)
   const opening = period.previous ? period.opening : input.opening
   if (!Number.isFinite(opening) || opening < 0) return fail('El fondo de caja no es válido.')
-  if (!Number.isFinite(input.counted) || input.counted < 0) return fail('Escribe el efectivo contado.')
+  let count: CashCount | undefined
+  if (input.count) {
+    const clean = (part: Record<string, number>) =>
+      Object.fromEntries(Object.entries(part).map(([key, qty]) => [key, Math.floor(Number(qty) || 0)]).filter(([, qty]) => (qty as number) > 0))
+    count = { bills: clean(input.count.bills), coins: clean(input.count.coins) }
+    const allowed = new Set([...BILLS.map(String), ...COINS.map(String)])
+    const keys = [...Object.keys(count.bills), ...Object.keys(count.coins)]
+    if (keys.some((key) => !allowed.has(key))) return fail('Hay una denominación que no existe.')
+  }
+  const counted = count ? countTotals(count).total : input.counted
+  if (!Number.isFinite(counted) || counted < 0) return fail('Escribe el efectivo contado.')
   const summary = cashSummary(state.movements, input.date, opening, { from: period.from, deposits: state.deposits })
-  const difference = round2(input.counted - summary.expected)
+  const difference = round2(counted - summary.expected)
   if (difference !== 0 && !input.note.trim()) return fail('Hay diferencia: anota el motivo antes de cerrar.')
+
+  const id = newId()
+  const closedAt = new Date().toISOString()
+  const slips: CloseSlip[] = []
+  const deposits: CashDeposit[] = []
+  if (input.slips) {
+    const kinds = new Set(input.slips.map((slip) => slip.kind))
+    if (!kinds.has('servicios') || !kinds.has('ventas')) return fail('El corte lleva una boleta de servicios y otra de ventas.')
+    for (const slip of input.slips) {
+      const label = slip.kind === 'servicios' ? 'servicios' : 'ventas'
+      const amount = round2(slip.amount || 0)
+      if (!Number.isFinite(amount) || amount < 0) return fail(`El monto de la boleta de ${label} no es válido.`)
+      if (amount === 0) {
+        if (!slip.reason?.trim()) return fail(`Anota por qué no se depositó lo de ${label}.`)
+        slips.push({ kind: slip.kind, amount: 0, reason: slip.reason.trim() })
+        continue
+      }
+      const account = accountsFor(state.settings, slip.kind).find((item) => item.id === slip.accountId)
+      if (!account) return fail(`Elige la cuenta de la boleta de ${label}. Si no hay, el administrador la agrega en Cuentas.`)
+      if (!slip.reference.trim()) return fail(`Anota el número de la boleta de ${label}.`)
+      if (slip.photo && !slip.photo.startsWith('data:image/')) return fail(`La foto de la boleta de ${label} no es una imagen.`)
+      const deposit: CashDeposit = {
+        id: newId(),
+        date: input.date,
+        amount,
+        bank: account.bank || account.name,
+        reference: slip.reference.trim(),
+        note: `Corte · ${label}`,
+        userId: input.userId,
+        at: closedAt,
+        kind: slip.kind,
+        accountId: account.id,
+        closeId: id,
+        ...(slip.photo ? { photo: slip.photo } : {}),
+      }
+      deposits.push(deposit)
+      slips.push({ kind: slip.kind, depositId: deposit.id, accountName: account.name, reference: deposit.reference, amount, ...(slip.reason?.trim() ? { reason: slip.reason.trim() } : {}) })
+    }
+  }
+  const depositedAtClose = round2(deposits.reduce((sum, item) => sum + item.amount, 0))
+  if (depositedAtClose > round2(counted)) return fail('Las boletas suman más que el efectivo contado.')
+
   const close: CashClose = {
-    id: newId(),
+    id,
     date: input.date,
     ...(summary.from !== input.date ? { from: summary.from } : {}),
     opening: summary.opening,
@@ -1306,19 +1438,22 @@ export function closeCash(state: AppState, input: { date: string; opening: numbe
     cashOut: summary.cashOut,
     deposited: summary.deposited,
     expected: summary.expected,
-    counted: round2(input.counted),
+    counted: round2(counted),
     difference,
     byMethod: summary.byMethod,
     split: summary.split,
     closedBy: input.userId,
-    closedAt: new Date().toISOString(),
+    closedAt,
     note: input.note.trim(),
+    ...(count ? { count } : {}),
+    ...(input.slips ? { slips, depositedAtClose } : {}),
   }
   return {
     ok: true,
     value: close,
     patch: {
       cashCloses: [close, ...(state.cashCloses ?? [])],
+      ...(deposits.length ? { deposits: [...deposits, ...(state.deposits ?? [])] } : {}),
       ...(period.previous ? {} : { settings: { ...state.settings, cashFloat: summary.opening } }),
     },
   }
@@ -1327,7 +1462,7 @@ export function closeCash(state: AppState, input: { date: string; opening: numbe
 /** Efectivo en caja hoy: lo que contó el último corte más lo que entró y salió después. */
 export function cashOnHand(state: AppState, today = isoDate()) {
   const period = cashPeriod(state, addDays(today, 1))
-  if (period.previous?.date === today) return period.previous.counted
+  if (period.previous?.date === today) return round2(period.previous.counted - (period.previous.depositedAtClose ?? 0))
   return cashSummary(state.movements, today, period.opening, { from: period.from, deposits: state.deposits }).expected
 }
 

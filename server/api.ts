@@ -393,7 +393,8 @@ export function createApi(dataDir = path.resolve('data')) {
     const products = state.products?.map((item) => ({ ...item, image: swap(item.image) ?? '' }))
     const gallery = state.settings?.gallery?.map((item) => ({ ...item, src: swap(item.src) ?? '' }))
     const settings = gallery ? { ...state.settings, gallery } : state.settings
-    return { state: { ...state, appointments, products, settings }, changed }
+    const deposits = state.deposits?.map((item) => (item.photo ? { ...item, photo: swap(item.photo) ?? '' } : item))
+    return { state: { ...state, appointments, products, settings, ...(deposits ? { deposits } : {}) }, changed }
   }
 
   /** Pasa las claves del archivo de datos al archivo de acceso. Ninguna clave sale del servidor. */

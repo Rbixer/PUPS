@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest'
+import * as ops from '../src/ops'
+import type { Op } from '../src/ops'
+import { createSeed } from '../src/seed'
+import type { AppState, BankAccount, Movement } from '../src/types'
+
+function apply<T>(state: AppState, result: Op<T>) {
+  if (!result.ok) throw new Error(result.error)
+  return { state: { ...state, ...result.patch } as AppState, value: result.value }
+}
+
+const DAY = '2026-01-05'
+const NEXT = '2026-01-06'
+const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+
+const cash = (date: string, amount: number, extra: Partial<Movement> = {}): Movement => ({
+  id: `m-${Math.random().toString(36).slice(2)}`,
+  type: 'ingreso',
+  date,
+  concept: 'Cobro',
+  amount,
+  method: 'Efectivo',
+  notes: '',
+  document: '',
+  ...extra,
+})
+
+const accounts: BankAccount[] = [
+  { id: 'cta-s', name: 'Servicios', bank: 'Banco Industrial', number: '111', use: 'servicios', active: true },
+  { id: 'cta-v', name: 'Ventas', bank: 'Banrural', number: '222', use: 'ventas', active: true },
+  { id: 'cta-x', name: 'Vieja', bank: 'BAM', number: '333', use: 'ambas', active: false },
+]
+
+const quiet = (): AppState => {
+  const seed = createSeed()
+  return { ...seed, movements: [], cashCloses: [], deposits: [], settings: { ...seed.settings, cashFloat: 200, bankAccounts: accounts } }
+}
+
+const withSales = (): AppState => ({
+  ...quiet(),
+  movements: [
+    cash(DAY, 600, { folio: 1 }),
+    cash(DAY, 300, { saleId: 's1' }),
+    cash(DAY, 150, { folio: 2, method: 'Tarjeta' }),
+    cash(DAY, 80, { saleId: 's2', method: 'Transferencia' }),
+  ],
+})
+
+const slips = (over: Partial<ops.SlipInput>[] = []): ops.SlipInput[] => [
+  { kind: 'servicios', accountId: 'cta-s', reference: 'S-1', amount: 600, photo, ...over[0] },
+  { kind: 'ventas', accountId: 'cta-v', reference: 'V-1', amount: 300, ...over[1] },
+]
+
+describe('conteo de efectivo', () => {
+  it('suma billetes y monedas por separado', () => {
+    const totals = ops.countTotals({ bills: { '100': 3, '50': 1, '20': 2 }, coins: { '1': 5, '0.25': 3 } })
+    expect(totals).toEqual({ bills: 390, coins: 5.75, total: 395.75 })
+  })
+
+  it('el total del conteo es el efectivo contado del corte', () => {
+    const state = withSales()
+    const closed = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'Faltan 50', count: { bills: { '100': 10, '50': 1 }, coins: {} } }))
+    expect(closed.value).toMatchObject({ counted: 1050, expected: 1100, difference: -50, count: { bills: { '100': 10, '50': 1 } } })
+  })
+
+  it('rechaza denominaciones que no existen', () => {
+    const state = withSales()
+    expect(ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'x', count: { bills: { '75': 1 }, coins: {} } }).ok).toBe(false)
+  })
+})
+
+describe('boletas del corte', () => {
+  const count = { bills: { '100': 10, '50': 1 }, coins: {} }
+
+  it('registra una boleta de servicios y otra de ventas en cuentas distintas y deja el resto en caja', () => {
+    const state = withSales()
+    const done = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'Faltan 50', count: { bills: { '100': 10, '50': 1 }, coins: {} }, slips: slips([{ amount: 600 }, { amount: 300 }]) }))
+    expect(done.value.depositedAtClose).toBe(900)
+    expect(done.value.slips).toMatchObject([
+      { kind: 'servicios', accountName: 'Servicios', reference: 'S-1', amount: 600 },
+      { kind: 'ventas', accountName: 'Ventas', reference: 'V-1', amount: 300 },
+    ])
+    const forClose = done.state.deposits!.filter((item) => item.closeId === done.value.id)
+    const servicios = forClose.find((item) => item.kind === 'servicios')
+    const ventas = forClose.find((item) => item.kind === 'ventas')
+    expect(servicios).toMatchObject({ bank: 'Banco Industrial', accountId: 'cta-s', amount: 600, photo })
+    expect(ventas).toMatchObject({ bank: 'Banrural', accountId: 'cta-v', amount: 300 })
+    expect(ops.cashOnHand(done.state, DAY)).toBe(150)
+    const next = ops.cashPeriod(done.state, NEXT)
+    expect(next.opening).toBe(150)
+  })
+
+  it('el siguiente corte arranca con lo que quedó después de depositar', () => {
+    let state = withSales()
+    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: '', count: { bills: { '100': 11 }, coins: {} }, slips: slips([{ amount: 600 }, { amount: 300 }]) })).state
+    state = { ...state, movements: [...state.movements, cash(NEXT, 40, { folio: 3 })] }
+    const second = apply(state, ops.closeCash(state, { date: NEXT, opening: 0, counted: 0, note: 'Faltan', count: { bills: { '100': 1, '50': 1 }, coins: {} }, slips: slips([{ amount: 0, reason: 'Poca venta' }, { amount: 0, reason: 'Poca venta' }]) }))
+    expect(second.value).toMatchObject({ opening: 200, expected: 240, counted: 150, difference: -90 })
+  })
+
+  it('pide las dos boletas, con cuenta y número, o el motivo si no se deposita', () => {
+    const state = withSales()
+    const close = (list: ops.SlipInput[]) => ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'x', count, slips: list })
+    expect(close([slips()[0]]).ok).toBe(false)
+    expect(close(slips([{ accountId: '' }])).ok).toBe(false)
+    expect(close(slips([{ accountId: 'cta-v' }])).ok).toBe(false)
+    expect(close(slips([{ accountId: 'cta-x' }])).ok).toBe(false)
+    expect(close(slips([{ reference: ' ' }])).ok).toBe(false)
+    expect(close(slips([{ amount: 0 }])).ok).toBe(false)
+    expect(close(slips([{ amount: 0, reason: 'Se depositó el lunes' }])).ok).toBe(true)
+    expect(close(slips([{ photo: 'https://externo.test/x.jpg' }])).ok).toBe(false)
+  })
+
+  it('no permite depositar más de lo contado', () => {
+    const state = withSales()
+    const result = ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'x', count: { bills: { '100': 5 }, coins: {} }, slips: slips() })
+    expect(result.ok).toBe(false)
+  })
+
+  it('sigue cerrando sin boletas cuando el corte viene del formato anterior', () => {
+    const state = withSales()
+    const done = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 1100, note: '' }))
+    expect(done.value.slips).toBeUndefined()
+    expect(ops.cashPeriod(done.state, NEXT).opening).toBe(1100)
+  })
+
+  it('solo ofrece las cuentas activas del tipo', () => {
+    expect(ops.accountsFor(quiet().settings, 'servicios').map((item) => item.id)).toEqual(['cta-s'])
+    expect(ops.accountsFor({ bankAccounts: [...accounts.slice(0, 2), { ...accounts[2], active: true }] }, 'ventas').map((item) => item.id)).toEqual(['cta-v', 'cta-x'])
+  })
+})
+
+describe('reporte por método de pago', () => {
+  it('muestra tarjeta y transferencia además del efectivo', () => {
+    const rows = ops.methodBreakdown([
+      ...withSales().movements,
+      cash(DAY, 25, { type: 'egreso', category: 'Otros gastos' }),
+      cash(DAY, 45, { saleId: 's1', type: 'egreso', reverses: 'x' }),
+    ])
+    expect(rows.map((row) => row.method)).toEqual(['Efectivo', 'Tarjeta', 'Transferencia'])
+    expect(rows[0]).toMatchObject({ servicios: 600, ventas: 255, egresos: 25, neto: 830 })
+    expect(rows[1]).toMatchObject({ servicios: 150, neto: 150 })
+    expect(rows[2]).toMatchObject({ ventas: 80, neto: 80 })
+  })
+
+  it('el efectivo de cada tipo no incluye tarjeta ni transferencia', () => {
+    const split = ops.cashSplit(withSales().movements, 'Efectivo')
+    expect(split.sinFactura).toEqual({ ventas: 300, servicios: 600 })
+  })
+})
+
+describe('venta con precio modificado y NIT', () => {
+  const seed = (): AppState => ({ ...createSeed(), movements: [], sales: [], cashCloses: [] })
+
+  it('anota quién cambió el precio y el de lista', () => {
+    const state = seed()
+    const user = state.users[0]
+    const sold = apply(
+      state,
+      ops.recordSale(state, {
+        clientName: 'Ana',
+        phone: '',
+        userId: user.id,
+        lines: [
+          { productId: 'collar', name: 'Collar', qty: 2, price: 40 },
+          { productId: 'peine', name: 'Peine', qty: 1, price: 38 },
+        ],
+        discount: 0,
+        method: 'Efectivo',
+      }),
+    )
+    const [collar, peine] = sold.value.lines
+    expect(collar).toMatchObject({ price: 40, listPrice: 45, priceBy: user.id, priceByName: user.name })
+    expect(peine.listPrice).toBeUndefined()
+    expect(sold.state.movements[0].notes).toContain(`Precio modificado por ${user.name}: Collar`)
+  })
+
+  it('el NIT queda en CF por defecto y se normaliza cuando se escribe', () => {
+    const state = seed()
+    const sale = (nit?: string) => apply(state, ops.recordSale(state, { clientName: '', phone: '', lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo', nit })).value.nit
+    expect(sale()).toBe('CF')
+    expect(sale('  ')).toBe('CF')
+    expect(sale('c/f')).toBe('CF')
+    expect(sale('1234567-8')).toBe('1234567-8')
+    expect(sale('123 456 7k')).toBe('1234567-K')
+    expect(ops.cleanNit('9')).toBe('9')
+  })
+})

@@ -247,7 +247,18 @@ export type CatalogItem = {
   sku?: string
 }
 
-export type SaleLine = { productId?: string; name: string; qty: number; price: number; cost?: number }
+export type SaleLine = {
+  productId?: string
+  name: string
+  qty: number
+  price: number
+  cost?: number
+  /** Precio de lista cuando quien vendió lo cambió al cobrar; solo existe si el precio se modificó. */
+  listPrice?: number
+  /** Quién modificó el precio (id y nombre al momento de la venta). */
+  priceBy?: string
+  priceByName?: string
+}
 
 export type SaleStatus = 'pagada' | 'por cobrar' | 'anulada'
 
@@ -258,6 +269,8 @@ export type Sale = {
   at: string
   channel: 'mostrador' | 'tienda'
   clientName: string
+  /** NIT del cliente; «CF» es consumidor final. Las ventas anteriores no lo guardaron. */
+  nit?: string
   phone: string
   lines: SaleLine[]
   discount: number
@@ -433,6 +446,40 @@ export type CashClose = {
   closedBy?: string
   closedAt: string
   note: string
+  /** Billetes y monedas que se contaron al cerrar, antes de depositar. */
+  count?: CashCount
+  /** Efectivo que salió al banco como parte del cierre; el siguiente corte arranca con `counted` menos esto. */
+  depositedAtClose?: number
+  /** Una boleta por tipo (servicios y ventas), con su motivo si ese tipo no se depositó. */
+  slips?: CloseSlip[]
+}
+
+export type DepositKind = 'servicios' | 'ventas'
+
+/** Cuántos billetes y monedas de cada denominación (en quetzales, como texto de la clave). */
+export type CashCount = { bills: Record<string, number>; coins: Record<string, number> }
+
+export type CloseSlip = {
+  kind: DepositKind
+  /** Depósito que quedó registrado; falta si no se depositó ese tipo. */
+  depositId?: string
+  accountName?: string
+  reference?: string
+  amount: number
+  /** Por qué ese tipo no se depositó en el corte. */
+  reason?: string
+}
+
+/** Cuenta bancaria a la que se deposita; la administra el administrador. */
+export type BankAccount = {
+  id: string
+  /** Nombre corto que se ve en el corte, p. ej. «Servicios». */
+  name: string
+  bank: string
+  number: string
+  /** Para qué tipo de depósito se ofrece; «ambas» sale en los dos. */
+  use: DepositKind | 'ambas'
+  active: boolean
 }
 
 /** Cobros de ventas y servicios separados por factura. */
@@ -448,6 +495,13 @@ export type CashDeposit = {
   note: string
   userId?: string
   at: string
+  /** Tipo de lo que se depositó, cuando salió de un corte. */
+  kind?: DepositKind
+  accountId?: string
+  /** Foto de la boleta: tomada o cargada. */
+  photo?: string
+  /** Corte en el que se registró. */
+  closeId?: string
 }
 
 export type Lead = {
@@ -480,6 +534,8 @@ export type Settings = {
   gallery?: SitePhoto[]
   /** Categorías de producto agregadas además de las base. */
   productCategories?: string[]
+  /** Cuentas donde se depositan las boletas del corte. */
+  bankAccounts?: BankAccount[]
 }
 
 export type SiteReview = { name: string; text: string }

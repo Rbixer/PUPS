@@ -1,4 +1,4 @@
-export async function shrinkImage(file: File) {
+export async function shrinkImage(file: File, max = 900, quality = 0.72) {
   const url = URL.createObjectURL(file)
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -7,7 +7,6 @@ export async function shrinkImage(file: File) {
       element.onerror = () => reject(new Error('No se pudo leer la foto'))
       element.src = url
     })
-    const max = 900
     const scale = Math.min(1, max / Math.max(image.width, image.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(image.width * scale)
@@ -15,7 +14,7 @@ export async function shrinkImage(file: File) {
     const context = canvas.getContext('2d')
     if (!context) throw new Error('No se pudo preparar la foto')
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL('image/jpeg', 0.72)
+    return canvas.toDataURL('image/jpeg', quality)
   } finally {
     URL.revokeObjectURL(url)
   }

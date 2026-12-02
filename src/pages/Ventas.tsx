@@ -2,12 +2,30 @@ import { useMemo, useRef, useState } from 'react'
 import { METHODS as PAY_METHODS } from '../catalog'
 import { amountOf, Dialog, Field, Flash, InvoiceChoice, Metrics, Tabs, Tag } from '../components/ui'
 import { count, isoDate, longDate, money, monthTitle, shiftMonth } from '../format'
-import { round2 } from '../ops'
+import { cleanNit, round2 } from '../ops'
 import { categoryNames, shelfOf } from '../shop'
 import { useStore } from '../store'
 import type { Sale } from '../types'
 
-type CartLine = { key: string; productId?: string; name: string; qty: number; price: number; max?: number }
+type CartLine = {
+  key: string
+  productId?: string
+  name: string
+  qty: number
+  qtyText: string
+  price: number
+  priceText: string
+  /** Precio de lista del producto; si el precio de la línea es otro, la venta lo deja anotado. */
+  listPrice?: number
+  max?: number
+}
+
+const PAGE = 60
+
+function numberOf(text: string) {
+  const value = amountOf(text)
+  return Number.isFinite(value) ? value : 0
+}
 
 
 export function Ventas() {
@@ -39,12 +57,13 @@ export function Ventas() {
 }
 
 function Register() {
-  const { state, recordSale } = useStore()
+  const { state, recordSale, currentUser } = useStore()
   const products = shelfOf(state.products).filter((item) => item.kind !== 'insumo')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string>('Todo')
+  const [shown, setShown] = useState(PAGE)
   const [cart, setCart] = useState<CartLine[]>([])
-  const [client, setClient] = useState({ name: '', phone: '' })
+  const [client, setClient] = useState({ name: '', nit: 'CF', phone: '' })
   const [service, setService] = useState({ name: '', price: '' })
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<string>('Efectivo')
@@ -54,13 +73,15 @@ function Register() {
   const [ticket, setTicket] = useState<Sale | null>(null)
   const cartRef = useRef<HTMLElement>(null)
   const needle = query.trim().toLowerCase()
-  const visible = products.filter(
-    (item) => (category === 'Todo' || item.category === category) && (!needle || `${item.name} ${item.detail} ${item.sku ?? ''}`.toLowerCase().includes(needle)),
-  )
+  const visible = products
+    .filter((item) => (category === 'Todo' || item.category === category) && (!needle || `${item.name} ${item.detail} ${item.sku ?? ''}`.toLowerCase().includes(needle)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
+  const soldOut = visible.filter((item) => item.stock <= 0).length
   const subtotal = round2(cart.reduce((sum, line) => sum + line.qty * line.price, 0))
   const off = Math.max(0, amountOf(discount) || 0)
   const total = round2(Math.max(0, subtotal - off))
   const change = method === 'Efectivo' && received ? round2((amountOf(received) || 0) - total) : null
+  const seller = currentUser?.name ?? 'el vendedor'
 
   function add(productId: string) {
     const item = products.find((product) => product.id === productId)
@@ -70,18 +91,48 @@ function Register() {
       const found = current.find((line) => line.productId === productId)
       if (found) {
         if (found.qty >= item.stock) return current
-        return current.map((line) => (line.productId === productId ? { ...line, qty: line.qty + 1 } : line))
+        return current.map((line) => (line.productId === productId ? { ...line, qty: line.qty + 1, qtyText: String(line.qty + 1) } : line))
       }
-      return [...current, { key: productId, productId, name: item.name, qty: 1, price: item.price, max: item.stock }]
+      return [
+        ...current,
+        { key: productId, productId, name: item.name, qty: 1, qtyText: '1', price: item.price, priceText: String(item.price), listPrice: item.price, max: item.stock },
+      ]
     })
   }
 
   function step(key: string, delta: number) {
     setCart((current) =>
       current
-        .map((line) => (line.key === key ? { ...line, qty: Math.min(line.max ?? 999, line.qty + delta) } : line))
+        .map((line) => {
+          if (line.key !== key) return line
+          const qty = Math.min(line.max ?? 999, line.qty + delta)
+          return { ...line, qty, qtyText: String(qty) }
+        })
         .filter((line) => line.qty > 0),
     )
+  }
+
+  function typeQty(key: string, text: string) {
+    const digits = text.replace(/\D/g, '').slice(0, 4)
+    setCart((current) =>
+      current.map((line) => {
+        if (line.key !== key) return line
+        const qty = Math.min(line.max ?? 999, Number(digits || 0))
+        return { ...line, qty, qtyText: digits === '' ? '' : String(qty) }
+      }),
+    )
+  }
+
+  function settleQty(key: string) {
+    setCart((current) => current.map((line) => (line.key === key && line.qty < 1 ? { ...line, qty: 1, qtyText: '1' } : line)))
+  }
+
+  function typePrice(key: string, text: string) {
+    setCart((current) => current.map((line) => (line.key === key ? { ...line, price: numberOf(text), priceText: text } : line)))
+  }
+
+  function drop(key: string) {
+    setCart((current) => current.filter((line) => line.key !== key))
   }
 
   function addService() {
@@ -91,7 +142,7 @@ function Register() {
       return
     }
     setError('')
-    setCart((current) => [...current, { key: `svc-${Date.now()}`, name: service.name.trim(), qty: 1, price }])
+    setCart((current) => [...current, { key: `svc-${Date.now()}`, name: service.name.trim(), qty: 1, qtyText: '1', price, priceText: String(price) }])
     setService({ name: '', price: '' })
   }
 
@@ -105,6 +156,7 @@ function Register() {
     }
     const result = recordSale({
       clientName: client.name,
+      nit: client.nit,
       phone: client.phone,
       lines: cart.map((line) => ({ productId: line.productId, name: line.name, qty: line.qty, price: line.price })),
       discount: off,
@@ -118,7 +170,7 @@ function Register() {
     setError('')
     setTicket(result.value)
     setCart([])
-    setClient({ name: '', phone: '' })
+    setClient({ name: '', nit: 'CF', phone: '' })
     setDiscount('')
     setReceived('')
   }
@@ -127,37 +179,61 @@ function Register() {
     <div className="pos">
       <div className="ledger">
         <div className="pos-tools">
-          <input type="search" placeholder="Buscar producto o código" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Buscar producto" />
+          <input
+            type="search"
+            placeholder="Buscar producto o código"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setShown(PAGE)
+            }}
+            aria-label="Buscar producto"
+          />
           <div className="tabs" role="tablist" aria-label="Categorías">
             {['Todo', ...categoryNames(state.settings)].map((name) => (
-              <button key={name} type="button" role="tab" aria-selected={category === name} onClick={() => setCategory(name)}>
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                aria-selected={category === name}
+                onClick={() => {
+                  setCategory(name)
+                  setShown(PAGE)
+                }}
+              >
                 {name}
               </button>
             ))}
           </div>
         </div>
+        <p className="pos-count">
+          {count(visible.length, 'producto', 'productos')}
+          {soldOut ? ` · ${soldOut} agotados` : ''}. Elige uno de la lista para agregarlo.
+        </p>
         {visible.length === 0 ? <p className="empty empty-inset">Sin productos con ese filtro.</p> : null}
-        <div className="pos-grid">
-          {visible.map((item) => {
+        <ul className="pos-list" aria-label="Inventario">
+          {visible.slice(0, shown).map((item) => {
             const inCart = cart.find((line) => line.productId === item.id)?.qty ?? 0
+            const left = Math.max(0, item.stock) - inCart
             return (
-              <button key={item.id} type="button" className="pos-item" disabled={item.stock - inCart <= 0} onClick={() => add(item.id)}>
-                {item.image ? (
-                  <img src={item.image} alt="" loading="lazy" />
-                ) : (
-                  <span className="pos-thumb" aria-hidden="true">
-                    {item.name.charAt(0)}
+              <li key={item.id} className={left <= 0 ? 'is-out' : ''}>
+                <button type="button" disabled={left <= 0} onClick={() => add(item.id)} aria-label={`Agregar ${item.name}`}>
+                  <span className="pos-name">
+                    <strong>{item.name}</strong>
+                    <small>{[item.category, item.sku].filter(Boolean).join(' · ')}</small>
                   </span>
-                )}
-                <strong>{item.name}</strong>
-                <span>
-                  <b>{money(item.price)}</b>
-                  {item.stock - inCart <= 0 ? 'Agotado' : `${item.stock - inCart} disp.`}
-                </span>
-              </button>
+                  <b className="num">{money(item.price)}</b>
+                  <span className={`pos-stock ${left <= 0 ? 'out' : ''}`}>{left <= 0 ? 'Agotado' : `${left} disp.`}</span>
+                </button>
+              </li>
             )
           })}
-        </div>
+        </ul>
+        {visible.length > shown ? (
+          <button type="button" className="btn btn-ghost pos-more" onClick={() => setShown((value) => value + PAGE)}>
+            Ver más ({visible.length - shown})
+          </button>
+        ) : null}
       </div>
 
       <aside ref={cartRef} className="ledger cart-panel" aria-label="Venta en curso">
@@ -166,29 +242,52 @@ function Register() {
           <span>{count(cart.length, 'línea', 'líneas')}</span>
         </header>
         {cart.length === 0 ? (
-          <p className="cart-empty">Toca un producto para agregarlo, o suma un servicio abajo.</p>
+          <p className="cart-empty">Elige un producto de la lista para agregarlo, o suma un servicio abajo.</p>
         ) : (
           <ul className="cart-lines">
-            {cart.map((line) => (
-              <li key={line.key}>
-                <div>
-                  <strong>{line.name}</strong>
-                  <small>
-                    {line.productId ? money(line.price) : `${money(line.price)} · servicio`}
-                  </small>
-                </div>
-                <div className="stepper">
-                  <button type="button" aria-label={`Quitar uno de ${line.name}`} onClick={() => step(line.key, -1)}>
-                    −
+            {cart.map((line) => {
+              const modified = line.listPrice !== undefined && round2(line.price) !== round2(line.listPrice)
+              return (
+                <li key={line.key}>
+                  <div>
+                    <strong>{line.name}</strong>
+                    <small>{line.productId ? `Existencia ${line.max ?? 0} · precio de lista ${money(line.listPrice ?? 0)}` : 'Servicio'}</small>
+                    {modified ? (
+                      <small className="price-note">
+                        Precio modificado por {seller} (lista {money(line.listPrice ?? 0)})
+                      </small>
+                    ) : null}
+                  </div>
+                  <button type="button" className="cart-drop" aria-label={`Quitar ${line.name}`} onClick={() => drop(line.key)}>
+                    ×
                   </button>
-                  <span className="num">{line.qty}</span>
-                  <button type="button" aria-label={`Agregar uno de ${line.name}`} onClick={() => step(line.key, 1)}>
-                    +
-                  </button>
-                </div>
-                <b className="num">{money(line.qty * line.price)}</b>
-              </li>
-            ))}
+                  <div className="cart-controls">
+                    <label className="cart-price">
+                      <span>Precio Q</span>
+                      <input className="num" inputMode="decimal" value={line.priceText} aria-label={`Precio de ${line.name}`} onChange={(event) => typePrice(line.key, event.target.value)} />
+                    </label>
+                    <div className="stepper">
+                      <button type="button" aria-label={`Quitar uno de ${line.name}`} onClick={() => step(line.key, -1)}>
+                        −
+                      </button>
+                      <input
+                        className="num qty"
+                        inputMode="numeric"
+                        value={line.qtyText}
+                        aria-label={`Cantidad de ${line.name}`}
+                        onChange={(event) => typeQty(line.key, event.target.value)}
+                        onBlur={() => settleQty(line.key)}
+                        onFocus={(event) => event.target.select()}
+                      />
+                      <button type="button" aria-label={`Agregar uno de ${line.name}`} onClick={() => step(line.key, 1)}>
+                        +
+                      </button>
+                    </div>
+                    <b className="num">{money(line.qty * line.price)}</b>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         )}
         <div className="cart-sum">
@@ -204,8 +303,18 @@ function Register() {
             </button>
           </div>
           <div className="form-pair">
-            <Field label="Cliente (opcional)">
-              <input value={client.name} onChange={(event) => setClient({ ...client, name: event.target.value })} />
+            <Field label="Nombre del cliente">
+              <input value={client.name} onChange={(event) => setClient({ ...client, name: event.target.value })} placeholder="Consumidor final" />
+            </Field>
+            <Field label="NIT">
+              <input
+                value={client.nit}
+                onChange={(event) => setClient({ ...client, nit: event.target.value.toUpperCase() })}
+                onFocus={(event) => event.target.select()}
+                onBlur={() => setClient((current) => ({ ...current, nit: cleanNit(current.nit) }))}
+                placeholder="CF"
+                autoCapitalize="characters"
+              />
             </Field>
             <Field label="Teléfono">
               <input inputMode="tel" value={client.phone} onChange={(event) => setClient({ ...client, phone: event.target.value })} />
@@ -293,6 +402,7 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
               {longDate(sale.date)} · {new Date(sale.at).toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' })}
             </p>
             {sale.clientName ? <p>Cliente: {sale.clientName}</p> : null}
+            {sale.nit ? <p>NIT: {sale.nit}</p> : null}
           </header>
           <table>
             <tbody>
@@ -300,6 +410,7 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
                 <tr key={index}>
                   <td>
                     {line.qty} × {line.name}
+                    {line.listPrice !== undefined ? <small className="ticket-note">Precio modificado por {line.priceByName || 'el vendedor'} (lista {money(line.listPrice)})</small> : null}
                   </td>
                   <td>{money(line.qty * line.price)}</td>
                 </tr>
@@ -426,7 +537,15 @@ function History() {
                       </td>
                       <td>
                         {sale.clientName || 'Mostrador'}
+                        {sale.nit ? <small>NIT {sale.nit}</small> : null}
                         <small>{sale.lines.map((line) => `${line.qty}× ${line.name}`).join(', ')}</small>
+                        {sale.lines
+                          .filter((line) => line.listPrice !== undefined)
+                          .map((line, index) => (
+                            <small key={index} className="price-note">
+                              {line.name}: precio modificado por {line.priceByName || 'el vendedor'} ({money(line.listPrice ?? 0)} → {money(line.price)})
+                            </small>
+                          ))}
                       </td>
                       <td>{sale.channel === 'tienda' ? 'Tienda en línea' : 'Mostrador'}</td>
                       <td className="num">{money(sale.total)}</td>

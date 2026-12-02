@@ -1,9 +1,23 @@
-import { useState } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import { amountOf, Field, Flash, Metrics, Tag } from '../components/ui'
 import { count, isoDate, longDate, money } from '../format'
-import { cashOnHand, cashPeriod, cashSplit, cashSummary, round2, sinceDeposit } from '../ops'
+import { shrinkImage } from '../image'
+import {
+  accountsFor,
+  BILLS,
+  cashOnHand,
+  cashPeriod,
+  cashSplit,
+  cashSummary,
+  COINS,
+  countTotals,
+  methodBreakdown,
+  round2,
+  sinceDeposit,
+  type SlipInput,
+} from '../ops'
 import { useStore } from '../store'
-import type { CashSplit } from '../types'
+import type { BankAccount, CashClose, CashCount, CashDeposit, CashSplit, DepositKind, Movement } from '../types'
 
 const splitTotal = (part: CashSplit['facturado']) => round2(part.ventas + part.servicios)
 
@@ -11,25 +25,113 @@ function range(from: string, to: string) {
   return from === to ? longDate(to) : `${longDate(from)} al ${longDate(to)}`
 }
 
+const denomination = (value: number) => (value >= 1 ? `Q${value}` : `${Math.round(value * 100)}¢`)
+
+const KINDS: { kind: DepositKind; label: string }[] = [
+  { kind: 'servicios', label: 'Servicios' },
+  { kind: 'ventas', label: 'Ventas' },
+]
+
+type SlipDraft = { accountId: string; reference: string; amount?: string; photo: string; skip: boolean; reason: string }
+const blankSlip = (): SlipDraft => ({ accountId: '', reference: '', photo: '', skip: false, reason: '' })
+
+function quantities(texts: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(texts)
+      .map(([key, text]) => [key, Math.floor(Number(text.replace(/\D/g, '')) || 0)] as const)
+      .filter(([, qty]) => qty > 0),
+  )
+}
+
+function stamp(value: string) {
+  return new Date(value).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 export function CorteCaja() {
   const { state, closeCash } = useStore()
   const [date, setDate] = useState(isoDate())
   const [opening, setOpening] = useState(() => String(state.settings.cashFloat ?? 0))
-  const [counted, setCounted] = useState('')
+  const [bills, setBills] = useState<Record<string, string>>({})
+  const [coins, setCoins] = useState<Record<string, string>>({})
+  const [slips, setSlips] = useState<Record<DepositKind, SlipDraft>>({ servicios: blankSlip(), ventas: blankSlip() })
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const closes = state.cashCloses ?? []
   const closed = closes.find((item) => (item.from ?? item.date) <= date && date <= item.date)
   const period = cashPeriod(state, date)
+  const deposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
   const summary = closed
-    ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits: state.deposits })
-    : cashSummary(state.movements, date, period.previous ? period.opening : amountOf(opening) || 0, { from: period.from, deposits: state.deposits })
+    ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits })
+    : cashSummary(state.movements, date, period.previous ? period.opening : amountOf(opening) || 0, { from: period.from, deposits })
   const split = closed?.split ?? summary.split
-  const countedValue = counted.trim() ? amountOf(counted) : NaN
-  const difference = Number.isFinite(countedValue) ? round2(countedValue - summary.expected) : null
   const names = new Map(state.users.map((user) => [user.id, user.name]))
   const charges = summary.movements.filter((item) => item.type === 'ingreso' && item.method !== 'Pedido').length
+  const methods = methodBreakdown(summary.movements)
+  const rowOf = (method: string) => methods.find((item) => item.method === method)
+
+  const draft: CashCount = { bills: quantities(bills), coins: quantities(coins) }
+  const totals = countTotals(draft)
+  const touched = Object.keys(draft.bills).length + Object.keys(draft.coins).length > 0
+  const difference = touched ? round2(totals.total - summary.expected) : null
+  const cashByKind = cashSplit(summary.movements, 'Efectivo')
+  const suggested: Record<DepositKind, number> = {
+    servicios: Math.max(0, round2(cashByKind.facturado.servicios + cashByKind.sinFactura.servicios)),
+    ventas: Math.max(0, round2(cashByKind.facturado.ventas + cashByKind.sinFactura.ventas)),
+  }
+  const accounts = Object.fromEntries(KINDS.map(({ kind }) => [kind, accountsFor(state.settings, kind)])) as Record<DepositKind, BankAccount[]>
+  const slipAmount = (kind: DepositKind) => {
+    const slip = slips[kind]
+    if (slip.skip) return 0
+    const typed = slip.amount ?? (suggested[kind] ? String(suggested[kind]) : '')
+    const value = amountOf(typed)
+    return Number.isFinite(value) && value > 0 ? round2(value) : 0
+  }
+  const noAccounts = !(state.settings.bankAccounts ?? []).some((item) => item.active)
+  const deposit = round2(slipAmount('servicios') + slipAmount('ventas'))
+  const stays = round2(totals.total - deposit)
+
+  function patchSlip(kind: DepositKind, patch: Partial<SlipDraft>) {
+    setSlips((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
+  }
+
+  async function onPhoto(kind: DepositKind, event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('La boleta se carga como foto (JPG o PNG).')
+      return
+    }
+    try {
+      patchSlip(kind, { photo: await shrinkImage(file, 1400, 0.8) })
+      setError('')
+    } catch {
+      setError('No se pudo leer esa foto. Prueba con otra.')
+    }
+  }
+
+  function close(event: React.FormEvent) {
+    event.preventDefault()
+    const input: SlipInput[] = KINDS.map(({ kind }) => {
+      const slip = slips[kind]
+      const amount = slipAmount(kind)
+      const chosen = slip.accountId || (accounts[kind].length === 1 ? accounts[kind][0].id : '')
+      return { kind, accountId: chosen, reference: slip.reference, amount, photo: slip.photo || undefined, reason: slip.reason }
+    })
+    const result = closeCash({ date, opening: amountOf(opening), counted: totals.total, note, count: draft, slips: input })
+    if (!result.ok) {
+      setError(result.error)
+      setNotice('')
+      return
+    }
+    setError('')
+    setNotice(`Corte del ${range(result.value.from ?? result.value.date, result.value.date)} cerrado.`)
+    setBills({})
+    setCoins({})
+    setSlips({ servicios: blankSlip(), ventas: blankSlip() })
+    setNote('')
+  }
 
   return (
     <section className="stack">
@@ -38,7 +140,7 @@ export function CorteCaja() {
           <p className="eyebrow">Ventas y caja</p>
           <h1>Corte de caja</h1>
           <p className="lede">
-            El efectivo se acumula de un corte al siguiente y solo baja con gastos en efectivo o con un depósito al banco. Si un día no se cerró, el siguiente corte lo incluye.
+            Cuenta el efectivo, cuadra contra lo esperado y luego deposita: una boleta de servicios y otra de ventas. Si un día no se cerró, el siguiente corte lo incluye.
           </p>
         </div>
         <label className="field">
@@ -50,172 +152,181 @@ export function CorteCaja() {
       <Metrics
         items={[
           { label: 'Cobrado en el corte', value: money(summary.income), detail: `${count(charges, 'cobro', 'cobros')} · ${range(summary.from, summary.date)}`, tone: 'ok' },
-          { label: 'Facturado', value: money(splitTotal(split.facturado)), detail: `Ventas ${money(split.facturado.ventas)} · servicios ${money(split.facturado.servicios)}` },
-          { label: 'Sin factura', value: money(splitTotal(split.sinFactura)), detail: `Ventas ${money(split.sinFactura.ventas)} · servicios ${money(split.sinFactura.servicios)}` },
+          { label: 'Efectivo cobrado', value: money(rowOf('Efectivo')?.neto ?? 0), detail: 'Entradas menos salidas en efectivo' },
+          { label: 'Tarjeta', value: money(rowOf('Tarjeta')?.neto ?? 0), detail: 'Va al banco, no a la caja' },
+          { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: 'Va al banco, no a la caja' },
           {
             label: 'Efectivo esperado',
-            value: money(summary.expected),
+            value: money(closed ? closed.expected : summary.expected),
             detail: `Viene ${money(summary.opening)} + entradas ${money(summary.cashIn)} − salidas ${money(summary.cashOut)}${summary.deposited ? ` − depósitos ${money(summary.deposited)}` : ''}`,
           },
         ]}
       />
 
-      <div className="biz-split">
-        <div className="ledger">
+      {noAccounts ? <BankAccounts /> : null}
+
+      {closed ? null : (
+        <form className="ledger close-form" onSubmit={close}>
           <header className="module-bar">
-            <h2>{closed ? 'Corte cerrado' : 'Cerrar el corte'}</h2>
-            {closed ? <Tag tone="ok">Cerrado</Tag> : <Tag tone="warn">Abierto</Tag>}
+            <h2>Cerrar el corte</h2>
+            <Tag tone="warn">Abierto</Tag>
           </header>
-          {closed ? (
-            <div className="statement">
-              <div>
-                <span>Cubre</span>
-                <span>{range(closed.from ?? closed.date, closed.date)}</span>
-              </div>
-              <div>
+          <div className="biz-form">
+            {summary.from !== date ? (
+              <p className="hint">
+                Este corte cubre del {longDate(summary.from)} al {longDate(date)}, porque el último corte fue el {longDate(period.previous!.date)}.
+              </p>
+            ) : null}
+            {period.previous ? (
+              <div className="field">
                 <span>Efectivo al empezar</span>
-                <span>{money(closed.opening)}</span>
+                <p className="num carry">
+                  {money(period.opening)} <small>queda del corte del {longDate(period.previous.date)}</small>
+                </p>
               </div>
-              {closed.deposited ? (
-                <div>
-                  <span>Depositado al banco</span>
-                  <span>− {money(closed.deposited)}</span>
-                </div>
-              ) : null}
-              <div>
-                <span>Efectivo esperado</span>
-                <span>{money(closed.expected)}</span>
-              </div>
+            ) : (
+              <Field label="Fondo inicial (Q)">
+                <input className="num" inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} />
+              </Field>
+            )}
+
+            <h3 className="step-title">
+              <b>1</b> Conteo de efectivo <small>antes de depositar</small>
+            </h3>
+            <div className="count-grid">
+              <CountTable title="Billetes" values={BILLS} texts={bills} onChange={setBills} subtotal={totals.bills} />
+              <CountTable title="Monedas" values={COINS} texts={coins} onChange={setCoins} subtotal={totals.coins} />
+            </div>
+            <div className="count-total">
               <div>
                 <span>Efectivo contado</span>
-                <span>{money(closed.counted)}</span>
+                <strong className="num">{money(totals.total)}</strong>
               </div>
-              <div className="total">
+              <div>
+                <span>Efectivo esperado</span>
+                <strong className="num">{money(summary.expected)}</strong>
+              </div>
+              <div>
                 <span>Diferencia</span>
-                <span className={closed.difference === 0 ? 'check-ok' : 'check-bad'}>{money(closed.difference)}</span>
+                <strong className={`num ${difference === null ? '' : difference === 0 ? 'check-ok' : 'check-bad'}`}>{difference === null ? '—' : money(difference)}</strong>
               </div>
-              <div className="indent">
-                <span>
-                  Cerró {names.get(closed.closedBy ?? '') ?? '—'} · {new Date(closed.closedAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}
-                </span>
-                <span />
-              </div>
-              {closed.note ? (
-                <div className="indent">
-                  <span>{closed.note}</span>
-                  <span />
-                </div>
-              ) : null}
             </div>
-          ) : (
-            <form
-              className="biz-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const result = closeCash({ date, opening: amountOf(opening), counted: countedValue, note })
-                if (!result.ok) {
-                  setError(result.error)
-                  setNotice('')
-                  return
-                }
-                setError('')
-                setNotice(`Corte del ${range(result.value.from ?? result.value.date, result.value.date)} cerrado.`)
-                setCounted('')
-                setNote('')
-              }}
-            >
-              {summary.from !== date ? (
-                <p className="hint">
-                  Este corte cubre del {longDate(summary.from)} al {longDate(date)}, porque el último corte fue el {longDate(period.previous!.date)}.
-                </p>
-              ) : null}
-              <div className="form-pair">
-                {period.previous ? (
-                  <div className="field">
-                    <span>Efectivo al empezar</span>
-                    <p className="num carry">
-                      {money(period.opening)} <small>contado el {longDate(period.previous.date)}</small>
+            {difference !== null ? (
+              <p className={difference === 0 ? 'check-ok' : 'check-bad'}>
+                {difference === 0 ? 'La caja cuadra.' : difference > 0 ? `Sobran ${money(difference)}.` : `Faltan ${money(-difference)}.`}
+              </p>
+            ) : null}
+            <Field label="Observaciones o motivo">
+              <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Obligatorio si hay diferencia" />
+            </Field>
+
+            <h3 className="step-title">
+              <b>2</b> Boletas de depósito <small>una de servicios y otra de ventas, a cuentas distintas</small>
+            </h3>
+            <div className="slip-grid">
+              {KINDS.map(({ kind, label }) => {
+                const slip = slips[kind]
+                const list = accounts[kind]
+                const chosen = slip.accountId || (list.length === 1 ? list[0].id : '')
+                return (
+                  <fieldset key={kind} className="slip-card">
+                    <legend>Boleta de {label.toLowerCase()}</legend>
+                    <p className="hint">
+                      Efectivo cobrado de {label.toLowerCase()} en el corte: <b>{money(suggested[kind])}</b>
                     </p>
-                  </div>
-                ) : (
-                  <Field label="Fondo inicial (Q)">
-                    <input className="num" inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} />
-                  </Field>
-                )}
-                <Field label="Efectivo contado (Q)">
-                  <input className="num" inputMode="decimal" value={counted} onChange={(event) => setCounted(event.target.value)} required />
-                </Field>
-              </div>
-              {difference !== null ? (
-                <p className={difference === 0 ? 'check-ok' : 'check-bad'}>
-                  {difference === 0 ? 'La caja cuadra.' : difference > 0 ? `Sobran ${money(difference)}.` : `Faltan ${money(-difference)}.`}
-                </p>
-              ) : null}
-              <Field label="Observaciones">
-                <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Obligatorio si hay diferencia" />
-              </Field>
-              <Flash error={error} notice={notice} />
-              <button type="submit" className="btn btn-primary">
-                Cerrar caja
-              </button>
-            </form>
-          )}
-          {closed && notice ? <Flash notice={notice} /> : null}
-
-          <header className="module-bar">
-            <h2>Facturado y sin factura</h2>
-            <span>{range(summary.from, summary.date)}</span>
-          </header>
-          <div className="split-close">
-            <SplitStatement title="Cierre facturado" part={split.facturado} />
-            <SplitStatement title="Cierre sin factura" part={split.sinFactura} note="Ventas que salieron del inventario y servicios cobrados sin factura." />
-          </div>
-        </div>
-
-        <div className="ledger">
-          <header className="module-bar">
-            <h2>Por método de pago</h2>
-            <span>{range(summary.from, summary.date)}</span>
-          </header>
-          {Object.keys(summary.byMethod).length === 0 ? (
-            <p className="empty empty-inset">Sin movimientos en esos días.</p>
-          ) : (
-            <div className="statement">
-              {Object.entries(summary.byMethod).map(([method, amount]) => (
-                <div key={method}>
-                  <span>{method}</span>
-                  <span className={amount >= 0 ? 'ok-text' : 'hot-text'}>{money(amount)}</span>
-                </div>
-              ))}
+                    <label className="check-line">
+                      <input type="checkbox" checked={slip.skip} onChange={(event) => patchSlip(kind, { skip: event.target.checked })} />
+                      No se deposita lo de {label.toLowerCase()} en este corte
+                    </label>
+                    {slip.skip ? (
+                      <Field label="Motivo">
+                        <input value={slip.reason} onChange={(event) => patchSlip(kind, { reason: event.target.value })} placeholder="Por qué no se deposita" />
+                      </Field>
+                    ) : (
+                      <>
+                        <Field label="Cuenta">
+                          {list.length ? (
+                            <select value={chosen} onChange={(event) => patchSlip(kind, { accountId: event.target.value })}>
+                              <option value="">Elige la cuenta</option>
+                              {list.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.name} · {item.bank} {item.number}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <p className="hint">No hay cuentas para {label.toLowerCase()}. El administrador las agrega abajo, en Cuentas bancarias.</p>
+                          )}
+                        </Field>
+                        <div className="form-pair">
+                          <Field label="Monto (Q)">
+                            <input
+                              className="num"
+                              inputMode="decimal"
+                              value={slip.amount ?? (suggested[kind] ? String(suggested[kind]) : '')}
+                              onChange={(event) => patchSlip(kind, { amount: event.target.value })}
+                            />
+                          </Field>
+                          <Field label="No. de boleta">
+                            <input value={slip.reference} onChange={(event) => patchSlip(kind, { reference: event.target.value })} />
+                          </Field>
+                        </div>
+                        <div className="slip-photo">
+                          {slip.photo ? <img src={slip.photo} alt={`Boleta de ${label.toLowerCase()}`} /> : <span className="photo-empty">Sin foto de la boleta</span>}
+                          <div className="row-actions">
+                            <label className="btn btn-ghost btn-sm">
+                              Tomar foto
+                              <input type="file" accept="image/*" capture="environment" hidden onChange={(event) => void onPhoto(kind, event)} />
+                            </label>
+                            <label className="btn btn-ghost btn-sm">
+                              Cargar archivo
+                              <input type="file" accept="image/*" hidden onChange={(event) => void onPhoto(kind, event)} />
+                            </label>
+                            {slip.photo ? (
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => patchSlip(kind, { photo: '' })}>
+                                Quitar
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </fieldset>
+                )
+              })}
             </div>
-          )}
-          <header className="module-bar">
-            <h2>Movimientos</h2>
-            <span>{summary.movements.length}</span>
-          </header>
-          <div className="table-wrap">
-            <table className="biz-table">
-              <tbody>
-                {summary.movements.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <strong>{item.concept}</strong>
-                      <small>
-                        {item.document} · {item.method}
-                        {summary.from !== summary.date ? ` · ${longDate(item.date)}` : ''}
-                        {item.type === 'ingreso' && item.method !== 'Pedido' ? (item.invoiced ? ' · con factura' : ' · sin factura') : ''}
-                      </small>
-                    </td>
-                    <td className={`num ${item.type === 'ingreso' ? 'ok-text' : 'hot-text'}`}>
-                      {item.type === 'ingreso' ? '+' : '−'} {money(item.amount)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="count-total">
+              <div>
+                <span>Se deposita</span>
+                <strong className="num">{money(deposit)}</strong>
+              </div>
+              <div>
+                <span>Queda en caja</span>
+                <strong className={`num ${stays < 0 ? 'check-bad' : ''}`}>{money(stays)}</strong>
+              </div>
+            </div>
+            <Flash error={error} notice={notice} />
+            <button type="submit" className="btn btn-primary">
+              Cerrar caja
+            </button>
           </div>
-        </div>
-      </div>
+        </form>
+      )}
+
+      {closed && notice ? <Flash notice={notice} /> : null}
+
+      <CloseReport
+        key={closed?.id ?? 'abierto'}
+        closed={closed}
+        summary={summary}
+        split={split}
+        methods={methods}
+        count={closed ? closed.count : touched ? draft : undefined}
+        deposits={state.deposits ?? []}
+        names={names}
+      />
+
+      {noAccounts ? null : <BankAccounts />}
 
       <Deposits />
 
@@ -237,6 +348,7 @@ export function CorteCaja() {
                   <th className="num">Esperado</th>
                   <th className="num">Contado</th>
                   <th className="num">Diferencia</th>
+                  <th className="num">Depositado</th>
                   <th>Cerró</th>
                 </tr>
               </thead>
@@ -257,6 +369,7 @@ export function CorteCaja() {
                         <td className="num">{money(item.expected)}</td>
                         <td className="num">{money(item.counted)}</td>
                         <td className={`num ${item.difference === 0 ? 'check-ok' : 'check-bad'}`}>{money(item.difference)}</td>
+                        <td className="num">{item.slips ? money(item.depositedAtClose ?? 0) : '—'}</td>
                         <td>{names.get(item.closedBy ?? '') ?? '—'}</td>
                       </tr>
                     )
@@ -267,6 +380,347 @@ export function CorteCaja() {
         )}
       </div>
     </section>
+  )
+}
+
+function CountTable({
+  title,
+  values,
+  texts,
+  onChange,
+  subtotal,
+}: {
+  title: string
+  values: readonly number[]
+  texts: Record<string, string>
+  onChange: (next: Record<string, string>) => void
+  subtotal: number
+}) {
+  return (
+    <div className="count-table">
+      <table className="biz-table">
+        <thead>
+          <tr>
+            <th>{title}</th>
+            <th className="num">Cantidad</th>
+            <th className="num">Monto</th>
+          </tr>
+        </thead>
+        <tbody>
+          {values.map((value) => {
+            const qty = Math.floor(Number((texts[String(value)] ?? '').replace(/\D/g, '')) || 0)
+            return (
+              <tr key={value}>
+                <td>
+                  <strong>{denomination(value)}</strong>
+                </td>
+                <td className="num">
+                  <input
+                    className="num"
+                    inputMode="numeric"
+                    value={texts[String(value)] ?? ''}
+                    placeholder="0"
+                    aria-label={`${title}: cuántas de ${denomination(value)}`}
+                    onFocus={(event) => event.target.select()}
+                    onChange={(event) => onChange({ ...texts, [String(value)]: event.target.value.replace(/\D/g, '').slice(0, 5) })}
+                  />
+                </td>
+                <td className="num">{money(round2(qty * value))}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={2}>Total {title.toLowerCase()}</td>
+            <td className="num">{money(subtotal)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  )
+}
+
+type Summary = ReturnType<typeof cashSummary>
+
+function CloseReport({
+  closed,
+  summary,
+  split,
+  methods,
+  count: counted,
+  deposits,
+  names,
+}: {
+  closed?: CashClose
+  summary: Summary
+  split: CashSplit
+  methods: ReturnType<typeof methodBreakdown>
+  count?: CashCount
+  deposits: CashDeposit[]
+  names: Map<string, string>
+}) {
+  const totals = countTotals(counted)
+  const slipRows = closed?.slips ?? []
+  const photoOf = (id?: string) => deposits.find((item) => item.id === id)?.photo
+  const sum = (key: 'ventas' | 'servicios' | 'otros' | 'egresos' | 'neto') => round2(methods.reduce((total, row) => total + row[key], 0))
+
+  function print() {
+    document.body.classList.add('close-print')
+    const finish = () => {
+      document.body.classList.remove('close-print')
+      window.removeEventListener('afterprint', finish)
+    }
+    window.addEventListener('afterprint', finish)
+    window.print()
+  }
+
+  return (
+    <div className="close-report">
+      <header className="module-bar">
+        <h2>{closed ? 'Reporte del cierre' : 'Vista previa del cierre'}</h2>
+        <div className="row-actions no-print">
+          {closed ? <Tag tone="ok">Cerrado</Tag> : <Tag tone="warn">Abierto</Tag>}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={print}>
+            Imprimir reporte
+          </button>
+        </div>
+      </header>
+
+      <div className="report-head">
+        <strong>PUP'S · Pet Shop y Grooming</strong>
+        <span>Corte de caja · {range(summary.from, summary.date)}</span>
+        {closed ? (
+          <span>
+            Cerró {names.get(closed.closedBy ?? '') ?? '—'} · {stamp(closed.closedAt)}
+          </span>
+        ) : (
+          <span>Aún sin cerrar</span>
+        )}
+      </div>
+
+      <div className="report-split">
+        <div className="statement">
+          <div className="head">
+            <span>Efectivo</span>
+            <span />
+          </div>
+          <div>
+            <span>Efectivo al empezar</span>
+            <span>{money(summary.opening)}</span>
+          </div>
+          <div>
+            <span>+ Entradas en efectivo</span>
+            <span>{money(summary.cashIn)}</span>
+          </div>
+          <div>
+            <span>− Salidas en efectivo</span>
+            <span>{money(summary.cashOut)}</span>
+          </div>
+          {summary.deposited ? (
+            <div>
+              <span>− Depósitos previos al corte</span>
+              <span>{money(summary.deposited)}</span>
+            </div>
+          ) : null}
+          <div className="sub">
+            <span>Efectivo esperado</span>
+            <span>{money(closed ? closed.expected : summary.expected)}</span>
+          </div>
+          {closed ? (
+            <>
+              <div>
+                <span>Efectivo contado</span>
+                <span>{money(closed.counted)}</span>
+              </div>
+              <div className="total">
+                <span>Diferencia</span>
+                <span className={closed.difference === 0 ? 'check-ok' : 'check-bad'}>{money(closed.difference)}</span>
+              </div>
+              {closed.slips ? (
+                <>
+                  <div>
+                    <span>− Depositado en este corte</span>
+                    <span>{money(closed.depositedAtClose ?? 0)}</span>
+                  </div>
+                  <div className="total">
+                    <span>Queda en caja</span>
+                    <span>{money(round2(closed.counted - (closed.depositedAtClose ?? 0)))}</span>
+                  </div>
+                </>
+              ) : null}
+              {closed.note ? (
+                <div className="indent">
+                  <span>Motivo: {closed.note}</span>
+                  <span />
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+
+        <div className="statement">
+          <div className="head">
+            <span>Desglose del efectivo contado</span>
+            <span />
+          </div>
+          {counted && totals.total > 0 ? (
+            <>
+              {BILLS.filter((value) => counted.bills[String(value)]).map((value) => (
+                <div key={`b${value}`}>
+                  <span>
+                    {counted.bills[String(value)]} billetes de {denomination(value)}
+                  </span>
+                  <span>{money(round2(counted.bills[String(value)] * value))}</span>
+                </div>
+              ))}
+              <div className="sub">
+                <span>Billetes</span>
+                <span>{money(totals.bills)}</span>
+              </div>
+              {COINS.filter((value) => counted.coins[String(value)]).map((value) => (
+                <div key={`c${value}`}>
+                  <span>
+                    {counted.coins[String(value)]} monedas de {denomination(value)}
+                  </span>
+                  <span>{money(round2(counted.coins[String(value)] * value))}</span>
+                </div>
+              ))}
+              <div className="sub">
+                <span>Monedas</span>
+                <span>{money(totals.coins)}</span>
+              </div>
+              <div className="total">
+                <span>Total contado</span>
+                <span>{money(totals.total)}</span>
+              </div>
+            </>
+          ) : (
+            <p className="empty empty-inset">{closed ? 'Este corte se cerró antes del desglose: solo guardó el total contado.' : 'Cuenta billetes y monedas arriba y aparecen aquí.'}</p>
+          )}
+        </div>
+      </div>
+
+      <header className="module-bar">
+        <h2>Cobros por método de pago</h2>
+        <span>{range(summary.from, summary.date)}</span>
+      </header>
+      {methods.length === 0 ? (
+        <p className="empty empty-inset">Sin movimientos en esos días.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="biz-table">
+            <thead>
+              <tr>
+                <th>Método</th>
+                <th className="num">Ventas</th>
+                <th className="num">Servicios</th>
+                <th className="num">Otros ingresos</th>
+                <th className="num">Salidas</th>
+                <th className="num">Neto</th>
+              </tr>
+            </thead>
+            <tbody>
+              {methods.map((row) => (
+                <tr key={row.method}>
+                  <td>
+                    <strong>{row.method}</strong>
+                  </td>
+                  <td className="num">{money(row.ventas)}</td>
+                  <td className="num">{money(row.servicios)}</td>
+                  <td className="num">{money(row.otros)}</td>
+                  <td className="num">{row.egresos ? `− ${money(row.egresos)}` : money(0)}</td>
+                  <td className={`num ${row.neto >= 0 ? 'ok-text' : 'hot-text'}`}>{money(row.neto)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td className="num">{money(sum('ventas'))}</td>
+                <td className="num">{money(sum('servicios'))}</td>
+                <td className="num">{money(sum('otros'))}</td>
+                <td className="num">{money(sum('egresos'))}</td>
+                <td className="num">{money(sum('neto'))}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+
+      <header className="module-bar">
+        <h2>Facturado y sin factura</h2>
+        <span>{range(summary.from, summary.date)}</span>
+      </header>
+      <div className="split-close">
+        <SplitStatement title="Cierre facturado" part={split.facturado} />
+        <SplitStatement title="Cierre sin factura" part={split.sinFactura} note="Ventas que salieron del inventario y servicios cobrados sin factura." />
+      </div>
+
+      {closed?.slips ? (
+        <>
+          <header className="module-bar">
+            <h2>Boletas del corte</h2>
+            <span>{money(closed.depositedAtClose ?? 0)}</span>
+          </header>
+          <div className="slip-report">
+            {slipRows.map((slip) => {
+              const photo = photoOf(slip.depositId)
+              return (
+                <article key={slip.kind} className="slip-card">
+                  <h3>{slip.kind === 'servicios' ? 'Servicios' : 'Ventas'}</h3>
+                  {slip.amount > 0 ? (
+                    <>
+                      <p className="num slip-amount">{money(slip.amount)}</p>
+                      <p>
+                        {slip.accountName} · boleta {slip.reference}
+                      </p>
+                      {photo ? (
+                        <a href={photo} target="_blank" rel="noreferrer" className="slip-thumb">
+                          <img src={photo} alt={`Boleta de ${slip.kind}`} />
+                        </a>
+                      ) : (
+                        <p className="hint">Sin foto de la boleta.</p>
+                      )}
+                    </>
+                  ) : (
+                    <p>
+                      No se depositó. <b>Motivo:</b> {slip.reason}
+                    </p>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        </>
+      ) : null}
+
+      <header className="module-bar">
+        <h2>Movimientos</h2>
+        <span>{summary.movements.length}</span>
+      </header>
+      <div className="table-wrap">
+        <table className="biz-table">
+          <tbody>
+            {summary.movements.map((item: Movement) => (
+              <tr key={item.id}>
+                <td>
+                  <strong>{item.concept}</strong>
+                  <small>
+                    {item.document} · {item.method}
+                    {summary.from !== summary.date ? ` · ${longDate(item.date)}` : ''}
+                    {item.type === 'ingreso' && item.method !== 'Pedido' ? (item.invoiced ? ' · con factura' : ' · sin factura') : ''}
+                  </small>
+                </td>
+                <td className={`num ${item.type === 'ingreso' ? 'ok-text' : 'hot-text'}`}>
+                  {item.type === 'ingreso' ? '+' : '−'} {money(item.amount)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
@@ -299,6 +753,117 @@ function SplitStatement({ title, part, note }: { title: string; part: CashSplit[
   )
 }
 
+const USES: Record<BankAccount['use'], string> = { servicios: 'Servicios', ventas: 'Ventas', ambas: 'Servicios y ventas' }
+
+function BankAccounts() {
+  const { state, allows, updateSettings } = useStore()
+  const list = state.settings.bankAccounts ?? []
+  const canEdit = allows('negocio')
+  const [form, setForm] = useState<{ name: string; bank: string; number: string; use: BankAccount['use'] }>({ name: '', bank: '', number: '', use: 'servicios' })
+  const [error, setError] = useState('')
+
+  function save(next: BankAccount[]) {
+    updateSettings({ bankAccounts: next })
+  }
+
+  return (
+    <div className="ledger">
+      <header className="module-bar">
+        <h2>Cuentas bancarias para las boletas</h2>
+        <span>{list.filter((item) => item.active).length} activas</span>
+      </header>
+      {list.length === 0 ? (
+        <p className="empty empty-inset">Todavía no hay cuentas. {canEdit ? 'Agrega la de servicios y la de ventas.' : 'El administrador las agrega aquí.'}</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="biz-table">
+            <thead>
+              <tr>
+                <th>Cuenta</th>
+                <th>Banco y número</th>
+                <th>Se usa en</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <strong>{item.name}</strong>
+                    {item.active ? null : <small>Desactivada</small>}
+                  </td>
+                  <td>
+                    {item.bank} {item.number}
+                  </td>
+                  <td>{USES[item.use]}</td>
+                  <td>
+                    {canEdit ? (
+                      <div className="row-actions">
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => save(list.map((row) => (row.id === item.id ? { ...row, active: !row.active } : row)))}>
+                          {item.active ? 'Desactivar' : 'Activar'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            if (window.confirm(`¿Quitar la cuenta ${item.name}? Las boletas ya registradas se conservan.`)) save(list.filter((row) => row.id !== item.id))
+                          }}
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {canEdit ? (
+        <form
+          className="biz-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!form.name.trim() || !form.bank.trim() || !form.number.trim()) {
+              setError('Escribe el nombre, el banco y el número de la cuenta.')
+              return
+            }
+            setError('')
+            save([...list, { id: `cta-${Date.now().toString(36)}`, name: form.name.trim(), bank: form.bank.trim(), number: form.number.trim(), use: form.use, active: true }])
+            setForm({ name: '', bank: '', number: '', use: form.use === 'servicios' ? 'ventas' : 'servicios' })
+          }}
+        >
+          <div className="form-pair">
+            <Field label="Nombre de la cuenta">
+              <input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Ej. Cuenta de servicios" />
+            </Field>
+            <Field label="Banco">
+              <input value={form.bank} onChange={(event) => setForm((current) => ({ ...current, bank: event.target.value }))} placeholder="Ej. Banco Industrial" />
+            </Field>
+            <Field label="Número de cuenta">
+              <input value={form.number} onChange={(event) => setForm((current) => ({ ...current, number: event.target.value }))} />
+            </Field>
+            <Field label="Se usa en">
+              <select value={form.use} onChange={(event) => setForm((current) => ({ ...current, use: event.target.value as BankAccount['use'] }))}>
+                {Object.entries(USES).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Flash error={error} />
+          <button type="submit" className="btn btn-primary">
+            Agregar cuenta
+          </button>
+        </form>
+      ) : null}
+    </div>
+  )
+}
+
 function Deposits() {
   const { state, allows, recordDeposit, removeDeposit } = useStore()
   const today = isoDate()
@@ -318,6 +883,7 @@ function Deposits() {
         <h2>Depósitos al banco</h2>
         <span>{since.last ? `Último: ${longDate(since.last.date)}` : 'Sin depósitos'}</span>
       </header>
+      <p className="section-note">Las boletas del corte quedan aquí solas. Este formulario es para un depósito suelto, fuera de un corte.</p>
       <div className="biz-split deposit-split">
         <div>
           <div className="statement">
@@ -412,6 +978,7 @@ function Deposits() {
                 <th>Banco y boleta</th>
                 <th className="num">Monto</th>
                 <th>Registró</th>
+                <th>Foto</th>
                 <th />
               </tr>
             </thead>
@@ -423,11 +990,21 @@ function Deposits() {
                     <strong>{item.bank || 'Banco'}</strong>
                     <small>
                       Boleta {item.reference}
+                      {item.kind ? ` · ${item.kind}` : ''}
                       {item.note ? ` · ${item.note}` : ''}
                     </small>
                   </td>
                   <td className="num">{money(item.amount)}</td>
                   <td>{names.get(item.userId ?? '') ?? '—'}</td>
+                  <td>
+                    {item.photo ? (
+                      <a href={item.photo} target="_blank" rel="noreferrer" className="slip-thumb small">
+                        <img src={item.photo} alt={`Boleta ${item.reference}`} />
+                      </a>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td>
                     <button
                       type="button"
