@@ -368,3 +368,4 @@
   body.close-print .no-print { display: none !important; }
 }
 .ticket td:last-child { white-space: nowrap; text-align: right; }
+.slip-thumb > span { display: inline-block; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line-soft); font-size: 0.8rem; font-weight: 600; }

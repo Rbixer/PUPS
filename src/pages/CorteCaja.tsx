@@ -21,6 +21,17 @@ import type { BankAccount, CashClose, CashCount, CashDeposit, CashSplit, Deposit
 
 const splitTotal = (part: CashSplit['facturado']) => round2(part.ventas + part.servicios)
 
+const isPdfFile = (value: string) => value.startsWith('data:application/pdf') || /\.pdf($|\?)/i.test(value)
+
+function readDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
 function range(from: string, to: string) {
   return from === to ? longDate(to) : `${longDate(from)} al ${longDate(to)}`
 }
@@ -99,12 +110,17 @@ export function CorteCaja() {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setError('La boleta se carga como foto (JPG o PNG).')
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+    if (!isPdf && !file.type.startsWith('image/')) {
+      setError('La boleta se carga como foto (JPG o PNG) o como PDF.')
+      return
+    }
+    if (isPdf && file.size > 4 * 1024 * 1024) {
+      setError('El PDF pesa más de 4 MB. Usa uno más liviano o toma una foto.')
       return
     }
     try {
-      patchSlip(kind, { photo: await shrinkImage(file, 1400, 0.8) })
+      patchSlip(kind, { photo: isPdf ? await readDataUrl(file) : await shrinkImage(file, 1400, 0.8) })
       setError('')
     } catch {
       setError('No se pudo leer esa foto. Prueba con otra.')
@@ -272,7 +288,7 @@ export function CorteCaja() {
                           </Field>
                         </div>
                         <div className="slip-photo">
-                          {slip.photo ? <img src={slip.photo} alt={`Boleta de ${label.toLowerCase()}`} /> : <span className="photo-empty">Sin foto de la boleta</span>}
+                          {slip.photo ? isPdfFile(slip.photo) ? <span className="photo-empty">PDF adjunto</span> : <img src={slip.photo} alt={`Boleta de ${label.toLowerCase()}`} /> : <span className="photo-empty">Sin foto ni PDF de la boleta</span>}
                           <div className="row-actions">
                             <label className="btn btn-ghost btn-sm">
                               Tomar foto
@@ -280,7 +296,7 @@ export function CorteCaja() {
                             </label>
                             <label className="btn btn-ghost btn-sm">
                               Cargar archivo
-                              <input type="file" accept="image/*" hidden onChange={(event) => void onPhoto(kind, event)} />
+                              <input type="file" accept="image/*,application/pdf,.pdf" hidden onChange={(event) => void onPhoto(kind, event)} />
                             </label>
                             {slip.photo ? (
                               <button type="button" className="btn btn-ghost btn-sm" onClick={() => patchSlip(kind, { photo: '' })}>
@@ -677,7 +693,7 @@ function CloseReport({
                       </p>
                       {photo ? (
                         <a href={photo} target="_blank" rel="noreferrer" className="slip-thumb">
-                          <img src={photo} alt={`Boleta de ${slip.kind}`} />
+                          {isPdfFile(photo) ? <span>PDF · abrir boleta</span> : <img src={photo} alt={`Boleta de ${slip.kind}`} />}
                         </a>
                       ) : (
                         <p className="hint">Sin foto de la boleta.</p>
@@ -999,7 +1015,7 @@ function Deposits() {
                   <td>
                     {item.photo ? (
                       <a href={item.photo} target="_blank" rel="noreferrer" className="slip-thumb small">
-                        <img src={item.photo} alt={`Boleta ${item.reference}`} />
+                        {isPdfFile(item.photo) ? <span>PDF</span> : <img src={item.photo} alt={`Boleta ${item.reference}`} />}
                       </a>
                     ) : (
                       '—'

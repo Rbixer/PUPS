@@ -109,6 +109,7 @@ describe('boletas del corte', () => {
     expect(close(slips([{ amount: 0 }])).ok).toBe(false)
     expect(close(slips([{ amount: 0, reason: 'Se depositó el lunes' }])).ok).toBe(true)
     expect(close(slips([{ photo: 'https://externo.test/x.jpg' }])).ok).toBe(false)
+    expect(close(slips([{ photo: 'data:application/pdf;base64,JVBERi0xLjQ=' }])).ok).toBe(true)
   })
 
   it('no permite depositar más de lo contado', () => {

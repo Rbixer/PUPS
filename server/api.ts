@@ -47,8 +47,8 @@ const PUBLIC_MAX = 20
 const KEEP_BACKUPS = 30
 const DEMO_PASSWORD = 'pups2026'
 const HASH = /^[0-9a-f]{64}$/
-const DATA_URL = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=]+)$/
-const MEDIA_NAME = /^[0-9a-f]{32}\.(png|jpg|webp|gif)$/
+const DATA_URL = /^data:(?:image\/(png|jpe?g|webp|gif)|application\/(pdf));base64,([A-Za-z0-9+/=]+)$/
+const MEDIA_NAME = /^[0-9a-f]{32}\.(png|jpg|webp|gif|pdf)$/
 
 /** Quién puede cambiar cada colección. Si llega cambiada sin alguno de esos permisos, se conserva lo del servidor. */
 const GUARDED: [keyof AppState, Permission[]][] = [
@@ -360,8 +360,10 @@ export function createApi(dataDir = path.resolve('data')) {
     if (!value.startsWith('data:')) return value.startsWith('/') && !value.startsWith('//') ? value : ''
     const match = DATA_URL.exec(value)
     if (!match) return ''
-    const buffer = Buffer.from(match[2], 'base64')
-    const extension = match[1] === 'jpeg' ? 'jpg' : match[1]
+    const buffer = Buffer.from(match[3], 'base64')
+    if (match[2] && buffer.subarray(0, 5).toString('latin1') !== '%PDF-') return ''
+    const kind = match[1] ?? match[2]
+    const extension = kind === 'jpeg' ? 'jpg' : kind
     const name = `${sha(buffer.toString('base64')).slice(0, 32)}.${extension}`
     const file = path.join(mediaDir, name)
     if (!fs.existsSync(file)) {
@@ -832,7 +834,9 @@ export function createApi(dataDir = path.resolve('data')) {
     }
     const extension = name.split('.').pop()
     response.statusCode = 200
-    response.setHeader('Content-Type', extension === 'jpg' ? 'image/jpeg' : `image/${extension}`)
+    response.setHeader('Content-Type', extension === 'pdf' ? 'application/pdf' : extension === 'jpg' ? 'image/jpeg' : `image/${extension}`)
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    if (extension === 'pdf') response.setHeader('Content-Security-Policy', "sandbox; default-src 'none'")
     response.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
     fs.createReadStream(file).pipe(response)
   }

@@ -1407,7 +1407,7 @@ export function closeCash(
       const account = accountsFor(state.settings, slip.kind).find((item) => item.id === slip.accountId)
       if (!account) return fail(`Elige la cuenta de la boleta de ${label}. Si no hay, el administrador la agrega en Cuentas.`)
       if (!slip.reference.trim()) return fail(`Anota el número de la boleta de ${label}.`)
-      if (slip.photo && !slip.photo.startsWith('data:image/')) return fail(`La foto de la boleta de ${label} no es una imagen.`)
+      if (slip.photo && !slip.photo.startsWith('data:image/') && !slip.photo.startsWith('data:application/pdf;')) return fail(`La boleta de ${label} debe ser una foto o un PDF.`)
       const deposit: CashDeposit = {
         id: newId(),
         date: input.date,

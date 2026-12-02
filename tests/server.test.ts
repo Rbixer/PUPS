@@ -344,6 +344,25 @@ describe('servidor', () => {
     expect(after.cashCloses?.some((item) => item.id === 'corte-forzado')).toBe(false)
   })
 
+  it('la boleta de un depósito puede ser PDF: se guarda como archivo y se sirve como PDF', async () => {
+    const admin = await login('admin')
+    const full = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const pdf = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64')}`
+    const fake = `data:application/pdf;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`
+    const deposit = (id: string, photo: string) => ({ id, date: isoDate(), amount: 10, bank: 'BI', reference: id, note: '', photo })
+    const saved = await call('PUT', '/api/state', { base: full.revision, state: { ...full, deposits: [deposit('dep-pdf', pdf), deposit('dep-fake', fake), ...(full.deposits ?? [])] } }, admin.token)
+    expect(saved.status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const stored = after.deposits?.find((item) => item.id === 'dep-pdf')?.photo ?? ''
+    expect(stored).toMatch(/^\/api\/media\/[0-9a-f]{32}\.pdf$/)
+    expect(after.deposits?.find((item) => item.id === 'dep-fake')?.photo).toBe('')
+    const response = await fetch(`${base}${stored}`)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/pdf')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect((await response.text()).startsWith('%PDF-')).toBe(true)
+  })
+
   it('la reserva pública rechaza horas pasadas y horarios con 3 citas', async () => {
     const booking = { clientName: 'Ana', phone: '55550000', petName: 'Toby', service: SERVICE_NAMES[0], date: addDays(isoDate(), 2), time: '10:00' }
     expect((await call('POST', '/api/public/booking', { ...booking, date: addDays(isoDate(), -1) })).status).toBe(400)
