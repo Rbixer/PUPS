@@ -70,6 +70,8 @@ export function CorteCaja() {
   const [notice, setNotice] = useState('')
   const closes = state.cashCloses ?? []
   const closed = closes.find((item) => (item.from ?? item.date) <= date && date <= item.date)
+  const latestClose = closes.reduce((max, item) => (item.date > max ? item.date : max), '')
+  const outOfOrder = Boolean(!closed && latestClose && date < latestClose)
   const period = cashPeriod(state, date)
   const deposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
   const summary = closed
@@ -129,6 +131,10 @@ export function CorteCaja() {
 
   function close(event: React.FormEvent) {
     event.preventDefault()
+    if (outOfOrder) {
+      setError('Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.')
+      return
+    }
     const input: SlipInput[] = KINDS.map(({ kind }) => {
       const slip = slips[kind]
       const amount = slipAmount(kind)
@@ -321,8 +327,11 @@ export function CorteCaja() {
                 <strong className={`num ${stays < 0 ? 'check-bad' : ''}`}>{money(stays)}</strong>
               </div>
             </div>
-            <Flash error={error} notice={notice} />
-            <button type="submit" className="btn btn-primary">
+            <Flash
+              error={outOfOrder ? 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.' : error}
+              notice={notice}
+            />
+            <button type="submit" className="btn btn-primary" disabled={outOfOrder}>
               Cerrar caja
             </button>
           </div>

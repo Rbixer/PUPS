@@ -1370,6 +1370,9 @@ export function closeCash(
 ): Op<CashClose> {
   if (closedOn(state, input.date)) return fail('Ese día ya tiene corte.')
   if (input.date > isoDate()) return fail('No se puede cerrar un día que todavía no llega.')
+  if ((state.cashCloses ?? []).some((item) => item.date > input.date)) {
+    return fail('Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.')
+  }
   const period = cashPeriod(state, input.date)
   const opening = period.previous ? period.opening : input.opening
   if (!Number.isFinite(opening) || opening < 0) return fail('El fondo de caja no es válido.')
@@ -1457,6 +1460,175 @@ export function closeCash(
       ...(period.previous ? {} : { settings: { ...state.settings, cashFloat: summary.opening } }),
     },
   }
+}
+
+function closeCore(close: CashClose) {
+  return JSON.stringify({
+    date: close.date,
+    from: close.from ?? null,
+    opening: round2(close.opening),
+    cashIn: round2(close.cashIn),
+    cashOut: round2(close.cashOut),
+    deposited: round2(close.deposited ?? 0),
+    expected: round2(close.expected),
+    counted: round2(close.counted),
+    difference: round2(close.difference),
+    note: close.note ?? '',
+    depositedAtClose: close.depositedAtClose ?? null,
+    count: close.count ?? null,
+    slips: (close.slips ?? []).map((slip) => ({
+      kind: slip.kind,
+      amount: round2(slip.amount),
+      reason: slip.reason ?? '',
+      reference: slip.reference ?? '',
+      depositId: slip.depositId ?? '',
+      accountName: slip.accountName ?? '',
+    })),
+  })
+}
+
+function priceStamp(sale: Sale) {
+  return JSON.stringify(
+    sale.lines.map((line) => ({
+      productId: line.productId ?? '',
+      name: line.name,
+      qty: line.qty,
+      price: round2(line.price),
+      listPrice: line.listPrice ?? null,
+      priceBy: line.priceBy ?? '',
+      priceByName: line.priceByName ?? '',
+    })),
+  )
+}
+
+function fileOfSlip(photo?: string) {
+  if (!photo) return true
+  return photo.startsWith('data:image/') || photo.startsWith('data:application/pdf;') || /^\/api\/media\/[0-9a-f]{32}\.(png|jpg|webp|gif|pdf)$/.test(photo)
+}
+
+/**
+ * Comprueba lo que va a guardarse. Un corte nuevo tiene que cuadrar con su conteo y con la caja,
+ * y un precio cambiado queda a nombre de quien está guardando. Los cortes y precios ya guardados no se reescriben.
+ */
+export function auditIncoming(
+  user: Pick<User, 'id' | 'name'>,
+  before: AppState,
+  after: AppState,
+  options: { canReplaceHistory?: boolean } = {},
+): string | null {
+  const replace = options.canReplaceHistory === true
+  for (const prev of before.sales ?? []) {
+    const next = (after.sales ?? []).find((item) => item.id === prev.id)
+    if (!next) {
+      if (!replace) return 'Una venta registrada no se puede borrar.'
+      continue
+    }
+    if (priceStamp(prev) !== priceStamp(next)) return 'El precio de una venta ya registrada no se puede cambiar.'
+  }
+  for (const prev of before.cashCloses ?? []) {
+    const next = (after.cashCloses ?? []).find((item) => item.id === prev.id)
+    if (!next) {
+      if (!replace) return 'Un corte cerrado no se puede borrar.'
+      continue
+    }
+    if (closeCore(prev) !== closeCore(next)) return 'Un corte ya cerrado no se puede modificar.'
+  }
+
+  const knownSales = new Set((before.sales ?? []).map((item) => item.id))
+  const renamed = (after.users ?? []).find((item) => item.id === user.id)?.name
+  for (const sale of after.sales ?? []) {
+    if (knownSales.has(sale.id)) continue
+    for (const line of sale.lines) {
+      if (!line.productId) {
+        if (line.listPrice !== undefined || line.priceBy || line.priceByName) return 'Un servicio no lleva modificación de precio de lista.'
+        continue
+      }
+      const product = (before.products ?? []).find((item) => item.id === line.productId) ?? (after.products ?? []).find((item) => item.id === line.productId)
+      if (!product) return 'Un producto de la venta ya no está en el catálogo.'
+      const catalog = round2(product.price)
+      const price = round2(line.price)
+      if (!Number.isFinite(price) || price < 0) return 'El precio de una línea no es válido.'
+      if (price !== catalog) {
+        if (round2(line.listPrice ?? Number.NaN) !== catalog) return 'El precio de lista no coincide con el catálogo.'
+        if (line.priceBy !== user.id || (line.priceByName !== user.name && line.priceByName !== renamed)) {
+          return 'El cambio de precio tiene que quedar a nombre de quien cobra.'
+        }
+      } else if (line.listPrice !== undefined || line.priceBy || line.priceByName) {
+        return 'Esa línea se cobró al precio de lista y no lleva modificación.'
+      }
+    }
+  }
+
+  const knownCloses = new Set((before.cashCloses ?? []).map((item) => item.id))
+  for (const close of after.cashCloses ?? []) {
+    if (knownCloses.has(close.id)) continue
+    const keptLater = (before.cashCloses ?? []).some((item) => item.date > close.date && (after.cashCloses ?? []).some((next) => next.id === item.id))
+    if (keptLater) return 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.'
+    if (close.date > isoDate()) return 'No se puede cerrar un día que todavía no llega.'
+    // Desde esta fecha el corte trae conteo y boletas. Uno anterior puede venir de un respaldo viejo.
+    const detailed = close.date >= '2026-12-02'
+    if (detailed && close.closedBy !== user.id) return 'El corte queda a nombre de quien lo cierra.'
+    const without: AppState = {
+      ...after,
+      cashCloses: (after.cashCloses ?? []).filter((item) => item.id !== close.id),
+      deposits: (after.deposits ?? []).filter((item) => item.closeId !== close.id),
+    }
+    if (closedOn(without, close.date)) return 'Ese día ya tiene corte.'
+    const period = cashPeriod(without, close.date)
+    const opening = period.previous ? period.opening : round2(close.opening)
+    if (period.previous && round2(close.opening) !== opening) return 'El fondo del corte no coincide con lo que quedó en el corte anterior.'
+    const summary = cashSummary(without.movements, close.date, opening, { from: period.from, deposits: without.deposits })
+    if (round2(close.opening) !== summary.opening || round2(close.cashIn) !== summary.cashIn || round2(close.cashOut) !== summary.cashOut) {
+      return 'El resumen de efectivo del corte no cuadra.'
+    }
+    if (round2(close.deposited ?? 0) !== summary.deposited || round2(close.expected) !== summary.expected) return 'El efectivo esperado del corte no cuadra.'
+    if ((summary.from === close.date ? close.from && close.from !== close.date : close.from !== summary.from)) return 'Los días que cubre el corte no coinciden.'
+    if (close.count) {
+      if (typeof close.count.bills !== 'object' || typeof close.count.coins !== 'object') return 'El conteo de efectivo no es válido.'
+      const bills = new Set(BILLS.map(String))
+      const coins = new Set(COINS.map(String))
+      const qtyOk = (part: Record<string, number>, allowed: Set<string>) => Object.entries(part).every(([key, qty]) => allowed.has(key) && Number.isInteger(qty) && qty >= 0)
+      if (!qtyOk(close.count.bills, bills) || !qtyOk(close.count.coins, coins)) return 'El conteo de efectivo no es válido.'
+      if (countTotals(close.count).total !== round2(close.counted)) return 'El efectivo contado no coincide con los billetes y monedas.'
+    } else if (detailed) return 'El corte tiene que incluir el conteo de billetes y monedas.'
+    if (round2(close.difference) !== round2(close.counted - summary.expected)) return 'La diferencia del corte no cuadra.'
+    if (close.difference !== 0 && !close.note.trim()) return 'Hay diferencia: anota el motivo antes de cerrar.'
+    const slips = close.slips ?? []
+    const servicios = slips.filter((item) => item.kind === 'servicios')
+    const ventas = slips.filter((item) => item.kind === 'ventas')
+    if ((detailed || slips.length > 0) && (servicios.length !== 1 || ventas.length !== 1)) return 'El corte lleva una boleta de servicios y otra de ventas.'
+    if (detailed || slips.length > 0) {
+      const deposits = (after.deposits ?? []).filter((item) => item.closeId === close.id)
+      const linked = new Set<string>()
+      for (const slip of slips) {
+        const label = slip.kind === 'servicios' ? 'servicios' : 'ventas'
+        const amount = round2(slip.amount)
+        if (amount < 0) return `El monto de la boleta de ${label} no es válido.`
+        if (amount === 0) {
+          if (!slip.reason?.trim()) return `Anota por qué no se depositó lo de ${label}.`
+          continue
+        }
+        const deposit = deposits.find((item) => item.id === slip.depositId)
+        if (!deposit || deposit.kind !== slip.kind || round2(deposit.amount) !== amount || deposit.reference !== slip.reference) {
+          return `La boleta de ${label} no coincide con el depósito.`
+        }
+        if (!accountsFor(after.settings, slip.kind).some((item) => item.id === deposit.accountId)) return `La cuenta de la boleta de ${label} no es válida.`
+        if (!fileOfSlip(deposit.photo)) return `La boleta de ${label} debe ser una foto o un PDF.`
+        linked.add(deposit.id)
+      }
+      if (deposits.some((item) => !linked.has(item.id))) return 'Hay un depósito del corte que no corresponde a una boleta.'
+      const depositedAtClose = round2(slips.reduce((sum, item) => sum + item.amount, 0))
+      if (round2(close.depositedAtClose ?? Number.NaN) !== depositedAtClose) return 'Lo depositado en el corte no coincide con las boletas.'
+      if (depositedAtClose > round2(close.counted)) return 'Las boletas suman más que el efectivo contado.'
+    }
+    for (const [method, amount] of Object.entries(summary.byMethod)) {
+      if (round2(close.byMethod?.[method] ?? 0) !== round2(amount)) return 'El desglose por método de pago no cuadra.'
+    }
+    for (const method of Object.keys(close.byMethod ?? {})) {
+      if (round2(summary.byMethod[method] ?? 0) !== round2(close.byMethod[method] ?? 0)) return 'El desglose por método de pago no cuadra.'
+    }
+  }
+  return null
 }
 
 /** Efectivo en caja hoy: lo que contó el último corte más lo que entró y salió después. */

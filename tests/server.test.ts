@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApi, networkOf } from '../server/api'
+import { closeCash, recordSale } from '../src/ops'
 import { SERVICE_NAMES } from '../src/catalog'
 import { addDays, isoDate } from '../src/format'
 import type { AppState } from '../src/types'
@@ -162,8 +163,21 @@ describe('servidor', () => {
     const admin = await login('admin')
     const current = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
     const day = current.movements.find((item) => item.method !== 'Pedido')!.date
-    const closed = { ...current, cashCloses: [{ id: 'corte-x', date: day, opening: 0, expected: 0, counted: 0, difference: 0, note: '', closedAt: '' }, ...(current.cashCloses ?? [])] as never }
-    const first = await call('PUT', '/api/state', { base: current.revision, state: closed }, admin.token)
+    const closed = closeCash(current, {
+      date: day,
+      opening: 0,
+      counted: 0,
+      note: 'Cierre de prueba',
+      userId: admin.userId,
+      count: { bills: {}, coins: {} },
+      slips: [
+        { kind: 'servicios', accountId: '', reference: '', amount: 0, reason: 'Prueba' },
+        { kind: 'ventas', accountId: '', reference: '', amount: 0, reason: 'Prueba' },
+      ],
+    })
+    expect(closed.ok).toBe(true)
+    if (!closed.ok) return
+    const first = await call('PUT', '/api/state', { base: current.revision, state: { ...current, ...closed.patch } }, admin.token)
     expect(first.status).toBe(200)
     const before = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
     const sameDay = before.movements.filter((item) => item.date === day && item.method !== 'Pedido')
@@ -545,5 +559,52 @@ describe('servidor', () => {
       delete process.env.WA_VERIFY_TOKEN
       delete process.env.WA_APP_SECRET
     }
+  })
+
+  it('rechaza un corte con el efectivo contado alterado y un precio firmado por otro usuario', async () => {
+    const admin = await login('admin')
+    const full = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const collar = full.products!.find((item) => item.id === 'collar')!
+    const price = collar.price > 0 ? collar.price - 1 : 1
+    const sold = recordSale(full, {
+      clientName: 'Ana',
+      phone: '',
+      userId: admin.userId,
+      lines: [{ productId: collar.id, name: collar.name, qty: 1, price }],
+      discount: 0,
+      method: 'Efectivo',
+    })
+    expect(sold.ok).toBe(true)
+    if (!sold.ok) return
+    expect((await call('PUT', '/api/state', { base: full.revision, state: { ...full, ...sold.patch } }, admin.token)).status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const fake = {
+      ...after,
+      sales: (after.sales ?? []).map((item) =>
+        item.id === sold.value.id ? { ...item, lines: [{ ...item.lines[0], priceBy: 'u-recepcion', priceByName: 'Recepción' }] } : item,
+      ),
+    }
+    expect((await call('PUT', '/api/state', { base: after.revision, state: fake }, admin.token)).status).toBe(400)
+    const closed = closeCash(after, {
+      date: isoDate(),
+      opening: 0,
+      counted: 0,
+      note: 'Cierre de prueba',
+      userId: admin.userId,
+      count: { bills: {}, coins: {} },
+      slips: [
+        { kind: 'servicios', accountId: '', reference: '', amount: 0, reason: 'Prueba' },
+        { kind: 'ventas', accountId: '', reference: '', amount: 0, reason: 'Prueba' },
+      ],
+    })
+    expect(closed.ok).toBe(true)
+    if (!closed.ok) return
+    expect((await call('PUT', '/api/state', { base: after.revision, state: { ...after, ...closed.patch } }, admin.token)).status).toBe(200)
+    const withClose = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const tampered = {
+      ...withClose,
+      cashCloses: (withClose.cashCloses ?? []).map((item) => (item.id === closed.value.id ? { ...item, counted: item.counted + 100 } : item)),
+    }
+    expect((await call('PUT', '/api/state', { base: withClose.revision, state: tampered }, admin.token)).status).toBe(400)
   })
 })

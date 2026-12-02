@@ -176,6 +176,60 @@ describe('venta con precio modificado y NIT', () => {
     expect(sold.state.movements[0].notes).toContain(`Precio modificado por ${user.name}: Collar`)
   })
 
+  it('no cierra un día anterior al último corte', () => {
+    let state = withSales()
+    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 1100, note: '' })).state
+    const early = ops.closeCash(state, { date: '2026-01-04', opening: 0, counted: 0, note: '' })
+    expect(early.ok).toBe(false)
+    if (!early.ok) expect(early.error).toContain('en orden')
+  })
+
+  it('el servidor rechaza un conteo que no cuadra y un precio firmado por otra persona', () => {
+    const state = withSales()
+    const user = state.users[0]
+    const closed = apply(
+      state,
+      ops.closeCash(state, {
+        date: DAY,
+        opening: 200,
+        counted: 0,
+        note: 'Faltan 50',
+        userId: user.id,
+        count: { bills: { '100': 10, '50': 1 }, coins: {} },
+        slips: slips(),
+      }),
+    )
+    expect(ops.auditIncoming(user, state, closed.state)).toBeNull()
+    const tampered = {
+      ...closed.state,
+      cashCloses: closed.state.cashCloses!.map((item) => (item.id === closed.value.id ? { ...item, counted: 1 } : item)),
+    }
+    expect(ops.auditIncoming(user, state, tampered)).toContain('no coincide')
+    const early = { ...closed.value, id: 'corte-antes', date: '2026-01-04' }
+    expect(ops.auditIncoming(user, closed.state, { ...closed.state, cashCloses: [early, ...closed.state.cashCloses!] })).toContain('en orden')
+
+    const sold = apply(
+      state,
+      ops.recordSale(state, {
+        clientName: 'Ana',
+        phone: '',
+        userId: user.id,
+        lines: [{ productId: 'collar', name: 'Collar', qty: 1, price: 40 }],
+        discount: 0,
+        method: 'Efectivo',
+      }),
+    )
+    expect(ops.auditIncoming(user, state, sold.state)).toBeNull()
+    const fake = {
+      ...sold.state,
+      sales: sold.state.sales!.map((item) =>
+        item.id === sold.value.id ? { ...item, lines: [{ ...item.lines[0], priceBy: 'otra-persona', priceByName: 'Otra persona' }] } : item,
+      ),
+    }
+    expect(ops.auditIncoming(user, state, fake)).toContain('quien cobra')
+    expect(ops.auditIncoming(user, sold.state, fake)).toContain('no se puede cambiar')
+  })
+
   it('el NIT queda en CF por defecto y se normaliza cuando se escribe', () => {
     const state = seed()
     const sale = (nit?: string) => apply(state, ops.recordSale(state, { clientName: '', phone: '', lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo', nit })).value.nit

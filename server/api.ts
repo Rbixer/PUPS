@@ -5,7 +5,7 @@ import path from 'node:path'
 import { allows, settingAllowed } from '../src/access'
 import { BOOKABLE_SERVICES } from '../src/catalog'
 import { isoDate, longDate, MEDIA_LABEL, newId, normalizePhone, publicSiteContent } from '../src/format'
-import { closedOn, nextFolio, placeOrder, withCounters } from '../src/ops'
+import { auditIncoming, closedOn, nextFolio, placeOrder, withCounters } from '../src/ops'
 import { createSeed, DATA_VERSION } from '../src/seed'
 import { visibleCatalog } from '../src/shop'
 import type { Appointment, AppState, Attendance, Lead, Movement, Permission, User } from '../src/types'
@@ -580,6 +580,8 @@ export function createApi(dataDir = path.resolve('data')) {
         merged.stockMoves = current.stockMoves
       }
     }
+    const problem = auditIncoming(user, current, merged, { canReplaceHistory: allows(user, 'respaldo') })
+    if (problem) throw new HttpError(400, problem)
     return merged
   }
 
