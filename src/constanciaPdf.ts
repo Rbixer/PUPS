@@ -84,16 +84,22 @@ export function constanciaPdf(input: ConstanciaPdfInput) {
   })
   if (photos.length) {
     write('Fotos', 8, true, '5C6168')
-    const slot = Math.min(150, (CONTENT_W - (photos.length - 1) * 8) / photos.length)
-    const height = Math.min(160, Math.max(...photos.map((item) => (slot * item.height) / item.width)))
+    const slot = Math.min(170, (CONTENT_W - (photos.length - 1) * 8) / photos.length)
+    const box = 160
+    const fit = photos.map((item) => {
+      const scale = Math.min(slot / item.width, box / item.height)
+      return { width: item.width * scale, height: item.height * scale }
+    })
+    const height = Math.max(...fit.map((item) => item.height))
     need(height + 16)
     let x = MARGIN
     const bottom = cursor - height
     photos.forEach((item, index) => {
-      const drawW = (height * item.width) / item.height
+      const drawW = fit[index].width
+      const drawH = fit[index].height
       const name = `Im${page.images.length + 1}`
       page.images.push({ name, data: item.jpeg, width: item.width, height: item.height })
-      page.commands.push(`q ${num(drawW)} 0 0 ${num(height)} ${num(x)} ${num(bottom)} cm /${name} Do Q`)
+      page.commands.push(`q ${num(drawW)} 0 0 ${num(drawH)} ${num(x)} ${num(bottom + (height - drawH))} cm /${name} Do Q`)
       text(page.commands, item.label, x, bottom - 11, 8, false, '5C6168')
       x += drawW + 8
       if (index === photos.length - 1) cursor = bottom - 16
@@ -184,6 +190,51 @@ export function jpegFromDataUrl(value: string) {
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
   return jpegSize(bytes) ? bytes : null
+}
+
+function bytesOf(buffer: ArrayBuffer) {
+  const bytes = new Uint8Array(buffer)
+  return jpegSize(bytes) ? bytes : null
+}
+
+/**
+ * Foto lista para el PDF. Acepta la recién tomada (data URL) y la ya guardada en el servidor (`/api/media/…`),
+ * que se descarga; si no es JPEG se convierte. Si no se puede leer devuelve null.
+ */
+export async function loadJpeg(value: string): Promise<Uint8Array | null> {
+  const source = value?.trim()
+  if (!source) return null
+  const direct = jpegFromDataUrl(source)
+  if (direct) return direct
+  try {
+    const response = await fetch(source)
+    if (!response.ok) return null
+    const blob = await response.blob()
+    const raw = bytesOf(await blob.arrayBuffer())
+    if (raw) return raw
+    const url = URL.createObjectURL(blob)
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const element = new Image()
+        element.onload = () => resolve(element)
+        element.onerror = () => reject(new Error('foto'))
+        element.src = url
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(image, 0, 0)
+      return jpegFromDataUrl(canvas.toDataURL('image/jpeg', 0.8))
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    return null
+  }
 }
 
 /** En el celular instalado abre el menú para guardar el archivo. Si no, lo descarga. */

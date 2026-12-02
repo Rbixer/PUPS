@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { constanciaPdf, jpegSize } from '../src/constanciaPdf'
+import { describe, expect, it, vi } from 'vitest'
+import { constanciaPdf, jpegSize, loadJpeg } from '../src/constanciaPdf'
 
 const JPEG = Uint8Array.from([
   0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00,
@@ -36,5 +36,44 @@ describe('pdf de la constancia', () => {
     expect(file).toContain('4e756265')
     expect(file).toContain('/Filter /DCTDecode')
     expect(file).toContain('/Count 1')
+  })
+
+  it('trae la foto ya guardada en el servidor para meterla al PDF', async () => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url)
+      return url.endsWith('.jpg') ? new Response(JPEG, { status: 200 }) : new Response('', { status: 404 })
+    })
+    try {
+      expect(await loadJpeg('/api/media/abc.jpg')).toEqual(JPEG)
+      expect(await loadJpeg('/api/media/falta.jpg.png')).toBeNull()
+      expect(await loadJpeg('')).toBeNull()
+      const base64 = btoa(String.fromCharCode(...JPEG))
+      expect(await loadJpeg(`data:image/jpeg;base64,${base64}`)).toEqual(JPEG)
+      expect(asked).toEqual(['/api/media/abc.jpg', '/api/media/falta.jpg.png'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('acomoda cuatro fotos de formas distintas dentro de la hoja', () => {
+    const bytes = constanciaPdf({
+      folio: 1,
+      when: 'hoy',
+      packageLabel: 'Estándar',
+      petName: 'Nube',
+      encargado: [],
+      pet: [],
+      voice: 'Hola',
+      ingreso: [],
+      egreso: [],
+      behavior: [],
+      recommendations: '',
+      photos: ['Antes', 'Durante', 'Durante', 'Después'].map((label) => ({ label, jpeg: JPEG })),
+      conformeUrl: '',
+      ackedLabel: '',
+    })
+    const file = new TextDecoder('latin1').decode(bytes)
+    expect(file.match(/\/Subtype \/Image/g)).toHaveLength(4)
   })
 })

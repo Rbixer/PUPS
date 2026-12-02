@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog, Field } from './ui'
 import { SEXES } from '../catalog'
-import { constanciaPdf, jpegFromDataUrl, saveConstanciaPdf } from '../constanciaPdf'
+import { constanciaPdf, loadJpeg, saveConstanciaPdf } from '../constanciaPdf'
 import { formatName, longDate, money, newId } from '../format'
 import { BEHAVIOR_AREAS, EGRESO_GROUPS, EGRESO_ITEMS, GROOMING_PACKAGES, INGRESO_ITEMS, packageLabel, PHOTO_SLOTS, readReport } from '../grooming'
 import { shrinkImage } from '../image'
@@ -222,6 +222,11 @@ export function Constancia({
     const token = save()
     if (!token) return
     const filename = `Constancia-${appointment.folio}.pdf`
+    const loaded = await Promise.all(
+      PHOTO_SLOTS.map(async ({ label, index }) => ({ label, jpeg: await loadJpeg(report.photos[index] ?? '') })),
+    )
+    const withPhoto = PHOTO_SLOTS.filter(({ index }) => Boolean(report.photos[index]?.trim())).length
+    const photos = loaded.flatMap((item) => (item.jpeg ? [{ label: item.label, jpeg: item.jpeg }] : []))
     const bytes = constanciaPdf({
       folio: appointment.folio,
       when: `${longDate(appointment.date)} · ${appointment.time}`,
@@ -239,16 +244,15 @@ export function Constancia({
         return [[mark, area.label, current.note?.trim()].filter(Boolean).join(' · ')]
       }),
       recommendations: report.recommendations,
-      photos: PHOTO_SLOTS.flatMap(({ label, index }) => {
-        const jpeg = jpegFromDataUrl(report.photos[index] ?? '')
-        return jpeg ? [{ label, jpeg }] : []
-      }),
+      photos,
       conformeUrl: `${window.location.origin}/conforme/${token}`,
       ackedLabel: report.ackedAt ? `El cliente marcó Conforme el ${longDate(report.ackedAt.slice(0, 10))}.` : '',
     })
     const result = await saveConstanciaPdf(bytes, filename)
     if (result === 'cancel') return
-    setFileNote(result === 'shared' ? `PDF listo: ${filename}.` : `Se descargó ${filename}.`)
+    const lost = withPhoto - photos.length
+    const base = result === 'shared' ? `PDF listo: ${filename}.` : `Se descargó ${filename}.`
+    setFileNote(lost > 0 ? `${base} ${lost === 1 ? 'Una foto no se pudo incluir' : `${lost} fotos no se pudieron incluir`}: revisa la conexión y vuelve a descargarlo.` : base)
   }
 
   const pet = formatName(draft.petName) === '—' ? 'tu perrito' : formatName(draft.petName)
