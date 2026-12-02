@@ -554,3 +554,78 @@
 @media print {
   .admin .notice-bar { display: none !important; }
 }
+
+/* El chat cabe en la pantalla: la lista y los mensajes se desplazan solos y la caja de escribir se queda visible. */
+.admin main:has(.wa-page) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h) - var(--crumbs-h, 0px));
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 10px;
+}
+.admin .wa-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.admin .wa-page .wa-shell {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+}
+.admin .wa-shell > .wa-list,
+.admin .wa-shell > .wa-thread {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.admin .wa-list,
+.admin .wa-log {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.admin .wa-log { overflow-anchor: none; }
+.admin .wa-thread { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.admin .wa-setup summary {
+  cursor: pointer;
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.admin .wa-setup summary + * { margin-top: 10px; }
+.admin .wa-jump {
+  position: absolute;
+  left: 50%;
+  bottom: 108px;
+  z-index: 2;
+  transform: translateX(-50%);
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: var(--navy);
+  color: #fff;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: var(--sh-2);
+}
+.admin .wa-thread { position: relative; }
+@media (max-width: 980px) {
+  .admin .wa-page .lede { display: none; }
+  .admin .wa-shell {
+    grid-template-rows: 120px minmax(0, 1fr);
+  }
+  .admin .wa-list { max-height: none; }
+  .admin .wa-thread header { padding: 8px 12px; }
+  .admin .wa-thread > .hint {
+    display: -webkit-box;
+    margin: 0 12px 8px;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

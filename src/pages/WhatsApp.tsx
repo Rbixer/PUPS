@@ -46,6 +46,9 @@ export function WhatsApp() {
   const photoUrl = useRef<string | null>(null)
   photoUrl.current = photo?.url ?? null
   const log = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const [behind, setBehind] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(false)
   const [savedLine, setSavedLine] = useState(false)
   const [lineTouched, setLineTouched] = useState(false)
   const [sending, setSending] = useState(false)
@@ -60,7 +63,9 @@ export function WhatsApp() {
   useEffect(() => {
     let alive = true
     void waCloudStatus().then((status) => {
-      if (alive) setCloud(status)
+      if (!alive) return
+      setCloud(status)
+      if (status && !status.configured) setSetupOpen(true)
     })
     return () => {
       alive = false
@@ -98,10 +103,50 @@ export function WhatsApp() {
   }, [active, markRead])
 
   const shown = active?.messages.length ?? 0
+  const latestId = active?.messages.at(-1)?.id ?? ''
+
+  function nearBottom(box: HTMLElement) {
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 96
+  }
+
+  function pinLatest(force: boolean) {
+    const box = log.current
+    if (!box || (!force && !stick.current)) return
+    box.scrollTop = box.scrollHeight
+  }
+
+  useEffect(() => {
+    stick.current = true
+    setBehind(false)
+    const box = log.current
+    if (!box) return
+    const run = () => pinLatest(true)
+    run()
+    const frame = requestAnimationFrame(run)
+    const observer = new ResizeObserver(() => pinLatest(false))
+    observer.observe(box)
+    for (const child of box.children) observer.observe(child)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [active?.id])
+
   useEffect(() => {
     const box = log.current
-    if (box) box.scrollTop = box.scrollHeight
-  }, [active?.id, shown])
+    if (!box) return
+    const observer = new ResizeObserver(() => pinLatest(false))
+    for (const child of box.children) observer.observe(child)
+    if (!stick.current) {
+      setBehind(true)
+      return () => observer.disconnect()
+    }
+    const frame = requestAnimationFrame(() => pinLatest(true))
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [shown, latestId])
 
   useEffect(() => {
     setPhoto((current) => {
@@ -170,8 +215,12 @@ export function WhatsApp() {
         <span className={apiReady ? 'pill pill-completada' : 'pill pill-pendiente'}>{apiReady ? 'API conectada' : 'API sin configurar'}</span>
       </header>
 
-      <aside className="wa-setup panel" aria-label="Configuración de WhatsApp">
-        <h2>Cómo activar la cuenta</h2>
+      <details
+        className="wa-setup panel"
+        open={setupOpen}
+        onToggle={(event) => setSetupOpen(event.currentTarget.open)}
+      >
+        <summary>Cómo activar la cuenta</summary>
         <ol className="wa-steps">
           <li>Crea Meta Business Manager y una app tipo Business con el producto WhatsApp.</li>
           <li>Agrega el número del celular: Meta manda un SMS; al activarlo ese número deja la app normal.</li>
@@ -190,41 +239,40 @@ export function WhatsApp() {
             ? `Phone number ID ${cloud?.phoneNumberId}. Plantilla ${cloud?.template}.`
             : 'Mientras la API no esté en el servidor, la bandeja no envía ni recibe mensajes reales.'}
         </p>
-      </aside>
-
-      {allows('whatsapp_linea') ? (
-      <form
-        className="wa-connect"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const next = line.trim()
-          updateSettings({ whatsapp: next })
-          setLineTouched(false)
-          setSavedLine(digits(next).length >= 8)
-        }}
-      >
-        <Field label="Número público de PUP'S">
-          <input
-            value={line}
-            onChange={(event) => {
-              setSavedLine(false)
-              setLineTouched(true)
-              setLine(event.target.value)
+        {allows('whatsapp_linea') ? (
+          <form
+            className="wa-connect"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const next = line.trim()
+              updateSettings({ whatsapp: next })
+              setLineTouched(false)
+              setSavedLine(digits(next).length >= 8)
             }}
-            placeholder="+502"
-            inputMode="tel"
-          />
-        </Field>
-        <button type="submit" className="btn btn-primary">
-          Guardar número
-        </button>
-        <p className="hint">
-          {savedLine || lineReady
-            ? 'Este número aparece en el sitio para que los clientes te escriban.'
-            : 'Guarda el mismo número que registraste en Meta para mostrarlo en la página pública.'}
-        </p>
-      </form>
-      ) : null}
+          >
+            <Field label="Número público de PUP'S">
+              <input
+                value={line}
+                onChange={(event) => {
+                  setSavedLine(false)
+                  setLineTouched(true)
+                  setLine(event.target.value)
+                }}
+                placeholder="+502"
+                inputMode="tel"
+              />
+            </Field>
+            <button type="submit" className="btn btn-primary">
+              Guardar número
+            </button>
+            <p className="hint">
+              {savedLine || lineReady
+                ? 'Este número aparece en el sitio para que los clientes te escriban.'
+                : 'Guarda el mismo número que registraste en Meta para mostrarlo en la página pública.'}
+            </p>
+          </form>
+        ) : null}
+      </details>
 
       <Flash error={error} notice={notice} />
 
@@ -265,7 +313,17 @@ export function WhatsApp() {
                 </span>
               </div>
             </header>
-            <div className="wa-log" ref={log}>
+            <div
+              className="wa-log"
+              ref={log}
+              onScroll={() => {
+                const box = log.current
+                if (!box) return
+                const near = nearBottom(box)
+                stick.current = near
+                if (near) setBehind(false)
+              }}
+            >
               {active.messages.length === 0 ? <p className="empty">Este hilo todavía no tiene mensajes.</p> : null}
               {active.messages.map((message) => (
                 <article key={message.id} className={message.direction === 'out' ? 'bubble out' : 'bubble in'}>
@@ -287,6 +345,19 @@ export function WhatsApp() {
                 </article>
               ))}
             </div>
+            {behind ? (
+              <button
+                type="button"
+                className="wa-jump"
+                onClick={() => {
+                  stick.current = true
+                  setBehind(false)
+                  pinLatest(true)
+                }}
+              >
+                Ver últimos mensajes
+              </button>
+            ) : null}
             <form
               className="wa-compose"
               onSubmit={async (event) => {
