@@ -571,12 +571,37 @@
   min-height: 0;
   overflow: hidden;
 }
+.admin .wa-page .page-head {
+  padding-top: 12px;
+  padding-bottom: 4px;
+}
 .admin .wa-page .wa-shell {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
   max-height: none;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
 }
+.admin .wa-row small { max-width: none; }
+.admin .wa-log { padding: 16px 18px; gap: 8px; }
+.admin .wa-log .bubble { min-width: 0; max-width: min(620px, 84%); }
+.admin .wa-compose {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  padding: 10px 12px;
+}
+.admin .wa-compose textarea {
+  min-height: 44px;
+  max-height: 88px;
+  resize: none;
+  line-height: 1.35;
+}
+.admin .wa-thread > .wa-limit {
+  margin: 0 14px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.admin .wa-back { display: none; }
+.admin .wa-setup { padding: 10px 14px; }
 .admin .wa-shell > .wa-list,
 .admin .wa-shell > .wa-thread {
   min-height: 0;
@@ -598,15 +623,23 @@
   overscroll-behavior: auto;
 }
 .admin .wa-log { align-items: flex-start; overflow-anchor: none; }
+.admin .wa-thread > .wa-log::before { content: ""; flex: 1 0 auto; }
 .admin .wa-log .bubble.out { align-self: flex-end; }
 .admin .wa-row,
 .admin .wa-log .bubble { touch-action: pan-y; }
 .admin .wa-thread { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.admin .wa-thread header { justify-content: flex-start; min-width: 0; }
+.admin .wa-thread header > div { min-width: 0; }
+.admin .wa-thread header strong,
+.admin .wa-thread header span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .admin .wa-setup summary {
   cursor: pointer;
-  font-family: var(--font-heading);
-  font-size: 1.15rem;
-  font-weight: 700;
+  font-size: 0.95rem;
+  font-weight: 650;
 }
 .admin .wa-setup summary + * { margin-top: 10px; }
 .admin .wa-jump {
@@ -626,17 +659,55 @@
 }
 .admin .wa-thread { position: relative; }
 @media (max-width: 980px) {
-  .admin .wa-page .lede { display: none; }
-  .admin .wa-shell {
-    grid-template-rows: 120px minmax(0, 1fr);
+  .admin main:has(.wa-page) {
+    padding-inline: 0;
+    padding-bottom: 0;
   }
-  .admin .wa-list { max-height: none; }
-  .admin .wa-thread header { padding: 8px 12px; }
-  .admin .wa-thread > .hint {
-    display: -webkit-box;
+  .admin .wa-page .page-head,
+  .admin .wa-page .wa-setup {
+    margin-inline: 12px;
+  }
+  .admin .wa-page .page-head { padding: 8px 0 4px; }
+  .admin .wa-page .lede { display: none; }
+  .admin .wa-page .page-head h1 { font-size: 22px; }
+  .admin .wa-page:has(.wa-shell.is-open) .page-head,
+  .admin .wa-page:has(.wa-shell.is-open) .wa-setup { display: none; }
+  .admin .wa-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    border-radius: 0;
+    border-inline: 0;
+  }
+  .admin .wa-shell:not(.is-open) > .wa-thread,
+  .admin .wa-shell:not(.is-open) > .empty { display: none; }
+  .admin .wa-shell.is-open > .wa-list { display: none; }
+  .admin .wa-list { max-height: none; border-right: 0; }
+  .admin .wa-back {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    min-height: 44px;
+    margin-right: 8px;
+    padding: 0 4px 0 0;
+    border: 0;
+    background: none;
+    color: var(--navy);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .admin .wa-back::before { content: "‹ "; font-size: 1.4rem; line-height: 1; }
+  .admin .wa-thread header { padding: 4px 12px; }
+  .admin .wa-thread > .wa-limit {
+    display: block;
     margin: 0 12px 8px;
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
+  .admin .wa-compose {
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+  }
+  .admin .wa-compose .emoji-toggle { width: 40px; height: 40px; }
+  .admin .wa-compose .btn-primary { min-height: 40px; padding-inline: 12px; }
+  .admin .wa-jump { bottom: 76px; }
 }

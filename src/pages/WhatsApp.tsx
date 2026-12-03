@@ -50,6 +50,7 @@ export function WhatsApp() {
   const holding = useRef(false)
   const [behind, setBehind] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
+  const [openOnPhone, setOpenOnPhone] = useState(false)
   const [savedLine, setSavedLine] = useState(false)
   const [lineTouched, setLineTouched] = useState(false)
   const [sending, setSending] = useState(false)
@@ -89,6 +90,7 @@ export function WhatsApp() {
     const match = state.appointments.find((item) => digits(item.phone) === digits(tel))
     const id = ensureThread(tel, match?.clientName || 'Cliente', match?.petName || '')
     setActiveId(id)
+    setOpenOnPhone(true)
     setParams({}, { replace: true })
   }, [params, setParams, state.appointments, ensureThread])
 
@@ -152,6 +154,17 @@ export function WhatsApp() {
       observer.disconnect()
     }
   }, [shown, latestId])
+
+  useEffect(() => {
+    if (!openOnPhone) return
+    stick.current = true
+    setBehind(false)
+    const frame = requestAnimationFrame(() => {
+      const box = log.current
+      if (box) box.scrollTop = box.scrollHeight
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [openOnPhone, active?.id])
 
   useEffect(() => {
     setPhoto((current) => {
@@ -281,7 +294,7 @@ export function WhatsApp() {
 
       <Flash error={error} notice={notice} />
 
-      <div className="wa-shell">
+      <div className={openOnPhone ? 'wa-shell is-open' : 'wa-shell'}>
         <aside className="wa-list" aria-label="Conversaciones">
           {threads.length === 0 ? <p className="empty">Todavía no hay mensajes.</p> : null}
           {threads.map((item) => {
@@ -291,7 +304,10 @@ export function WhatsApp() {
                 key={item.id}
                 type="button"
                 className={item.id === active?.id ? 'wa-row active' : 'wa-row'}
-                onClick={() => setActiveId(item.id)}
+                onClick={() => {
+                  setActiveId(item.id)
+                  setOpenOnPhone(true)
+                }}
               >
                 <span className="wa-avatar">{formatName(item.name).slice(0, 1)}</span>
                 <span>
@@ -310,6 +326,9 @@ export function WhatsApp() {
         {active ? (
           <section className="wa-thread" aria-label={`Hilo de ${formatName(active.name)}`}>
             <header>
+              <button type="button" className="wa-back" onClick={() => setOpenOnPhone(false)}>
+                Chats
+              </button>
               <div>
                 <strong>{formatName(active.name)}</strong>
                 <span>
@@ -427,8 +446,8 @@ export function WhatsApp() {
               <textarea
                 ref={field}
                 value={draft}
-                rows={2}
-                placeholder={!canSend ? 'Solo lectura: tu usuario no puede enviar mensajes' : apiReady ? 'Escribe la respuesta o adjunta una foto' : 'Configura la API en el servidor para enviar'}
+                rows={1}
+                placeholder={!canSend ? 'Solo lectura' : apiReady ? 'Escribe la respuesta' : 'API sin configurar'}
                 onChange={(event) => setDraft(event.target.value)}
                 disabled={!canSend || !apiReady || sending}
               />
@@ -436,8 +455,8 @@ export function WhatsApp() {
                 {sending ? 'Enviando…' : 'Enviar'}
               </button>
             </form>
-            <p className="hint" style={{ margin: '0 14px 12px' }}>
-              Texto o una foto JPG o PNG de hasta 5 MB, si el cliente escribió en las últimas 24 h. Fuera de esa ventana Meta exige una plantilla aprobada y no deja mandar la foto.
+            <p className="hint wa-limit" title="Texto o una foto JPG o PNG de hasta 5 MB, si el cliente escribió en las últimas 24 h. Fuera de esa ventana Meta exige una plantilla aprobada y no deja mandar la foto.">
+              Texto o una foto JPG o PNG de hasta 5 MB, si el cliente escribió en las últimas 24 h. Fuera de esa ventana Meta exige una plantilla aprobada.
             </p>
           </section>
         ) : (
