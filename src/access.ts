@@ -289,10 +289,18 @@ export function expandV3Permissions(source: Permission[]): Permission[] {
   return ALL.filter((item) => next.has(item))
 }
 
+/** Versión 3 → 4: quien ya trabajaba en el piso y ve citas también puede cancelarlas. */
+function expandV4Permissions(role: Role | undefined, source: Permission[]): Permission[] {
+  if (role !== 'Trabajador' || !source.includes('citas') || source.includes('citas_cancelar')) return source
+  const next = new Set(source)
+  next.add('citas_cancelar')
+  return ALL.filter((item) => next.has(item))
+}
+
 const RECEPTION = expandV3Permissions(RECEPTION_V2)
 
-/** Lo del piso: agenda y fichas de su trabajo, sus tareas y su propia asistencia (esa no pide permiso). */
-const WORKER: Permission[] = ['citas', 'fichas', 'fichas_fotos', 'tareas']
+/** Lo del piso: agenda, cancelar su cita, fichas, sus tareas y su propia asistencia (esa no pide permiso). */
+const WORKER: Permission[] = ['citas', 'citas_cancelar', 'fichas', 'fichas_fotos', 'tareas']
 
 export function defaultsFor(role: Role): Permission[] {
   if (role === 'Administrador') return [...ALL]
@@ -307,7 +315,8 @@ export function resolvePermissions(user: Pick<User, 'role' | 'permissions' | 'pe
   const known = ALL.filter((item) => user.permissions?.includes(item))
   const version = user.permissionsVersion ?? 0
   if (version >= PERMISSIONS_VERSION) return known
-  return expandV3Permissions(version < 2 ? expandLegacyPermissions(known) : known)
+  const current = expandV3Permissions(version < 2 ? expandLegacyPermissions(known) : known)
+  return version < 3 ? current : expandV4Permissions(user.role, known)
 }
 
 export function allows(

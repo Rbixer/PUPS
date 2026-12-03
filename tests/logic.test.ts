@@ -458,14 +458,19 @@ describe('permisos versión 3', () => {
     expect(resolvePermissions(user('Recepción', ['citas', 'ficha_inexistente' as never], 3))).toEqual(['citas'])
   })
 
-  it('el trabajador ve su trabajo y no la caja', () => {
+  it('el trabajador ve su trabajo, puede cancelar la cita y no toca la caja', () => {
     const worker = user('Trabajador', undefined)
-    expect(resolvePermissions(worker)).toEqual(['citas', 'fichas', 'fichas_fotos', 'tareas'])
+    expect(resolvePermissions(worker)).toEqual(['citas', 'citas_cancelar', 'fichas', 'fichas_fotos', 'tareas'])
     expect(homeFor(worker)).toBe('/admin')
-    for (const blocked of ['caja', 'citas_cobrar', 'citas_cancelar', 'costos', 'whatsapp', 'clientes', 'fichas_publicar', 'tareas_borrar', 'equipo', 'planilla', 'contabilidad']) {
+    for (const blocked of ['caja', 'citas_cobrar', 'costos', 'whatsapp', 'clientes', 'fichas_publicar', 'tareas_borrar', 'equipo', 'planilla', 'contabilidad']) {
       expect(allows(worker, blocked), blocked).toBe(false)
     }
+    expect(allows(worker, 'citas_cancelar')).toBe(true)
     expect(allows(worker, 'fichas_fotos')).toBe(true)
+    const saved = user('Trabajador', ['citas', 'fichas', 'fichas_fotos', 'tareas'], 3)
+    expect(allows(saved, 'citas_cancelar')).toBe(true)
+    expect(allows(saved, 'caja')).toBe(false)
+    expect(allows(user('Recepción', ['citas'], 3), 'citas_cancelar')).toBe(false)
   })
 
   it('el administrador siempre puede todo y recepción por defecto conserva lo de antes', () => {

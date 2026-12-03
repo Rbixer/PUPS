@@ -32,6 +32,7 @@ type Draft = {
   cost: string
   employeeCode: string
   petCode: string
+  cancelReason: string
 }
 
 function petFields(pet: PetFile): Pick<Draft, 'petName' | 'breed' | 'sex' | 'size' | 'coat' | 'allergies' | 'age' | 'petCode'> {
@@ -81,6 +82,7 @@ function blankDraft(): Draft {
     cost: '',
     employeeCode: '',
     petCode: '',
+    cancelReason: '',
   }
 }
 
@@ -106,6 +108,7 @@ function fromAppointment(item: Appointment): Draft {
     cost: String(item.cost),
     employeeCode: item.employeeCode ?? '',
     petCode: item.petCode ?? '',
+    cancelReason: item.cancelReason ?? '',
   }
 }
 
@@ -132,6 +135,10 @@ export function Citas() {
   const [cashNote, setCashNote] = useState<ChargeNote | null>(null)
   const [cashError, setCashError] = useState('')
   const [completeError, setCompleteError] = useState('')
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelError, setCancelError] = useState('')
+  const [cancelNotice, setCancelNotice] = useState('')
   const [menuId, setMenuId] = useState<string | null>(null)
   const [params, setParams] = useSearchParams()
 
@@ -189,7 +196,7 @@ export function Citas() {
   const needle = query.trim().toLowerCase()
   const matches = (item: Appointment) => {
     if (!needle) return true
-    return [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '']
+    return [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '', item.cancelReason ?? '']
       .join(' ')
       .toLowerCase()
       .includes(needle)
@@ -217,7 +224,7 @@ export function Citas() {
     if (!needle) return
     const latest = state.appointments
       .filter((item) =>
-        [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '']
+        [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '', item.cancelReason ?? '']
           .join(' ')
           .toLowerCase()
           .includes(needle),
@@ -254,6 +261,13 @@ export function Citas() {
     setCashError('')
     setCashNote(result.value)
     return true
+  }
+
+  function openCancel(item: Appointment) {
+    setCancelTarget(item)
+    setCancelReason(item.cancelReason ?? '')
+    setCancelError('')
+    setMenuId(null)
   }
 
   function moveAppointment(id: string, patch: { date?: string; time?: string }) {
@@ -334,6 +348,15 @@ export function Citas() {
             Constancia
           </button>
         )}
+        {item.status === 'cancelada' ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openCancel(item)}>
+            Motivo
+          </button>
+        ) : allows('citas_cancelar') ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openCancel(item)}>
+            Cancelar
+          </button>
+        ) : null}
         <div className="slot-more">
           <button
             type="button"
@@ -416,6 +439,11 @@ export function Citas() {
       {cashError ? (
         <p className="form-error" role="alert">
           {cashError}
+        </p>
+      ) : null}
+      {cancelNotice ? (
+        <p className="banner" role="status">
+          {cancelNotice}
         </p>
       ) : null}
       {cashNote ? (
@@ -578,6 +606,9 @@ export function Citas() {
                     <em className="slot-note">Recuperación de manto{item.coatRecoveryAmount ? ` · ${money(item.coatRecoveryAmount)}` : ''}</em>
                   ) : null}
                   {item.request?.trim() ? <span className="hint">{item.request.trim()}</span> : null}
+                  {item.status === 'cancelada' && item.cancelReason?.trim() ? (
+                    <em className="slot-note">Cancelada: {item.cancelReason.trim()}</em>
+                  ) : null}
                   {(() => {
                     const peers = state.appointments.filter((other) => overlaps(item, other))
                     if (peers.length === 0) return null
@@ -653,6 +684,11 @@ export function Citas() {
                 setFormError('El cobro de recuperación de manto debe ser un número válido.')
                 return
               }
+              const cancelReason = draft.cancelReason.trim()
+              if (draft.status === 'cancelada' && !cancelReason) {
+                setFormError('Escribe el motivo de la cancelación.')
+                return
+              }
               const packageId = draft.packageId || null
               const previous = editing === 'new' ? undefined : editing.report
               const age = draft.age.trim()
@@ -681,6 +717,7 @@ export function Citas() {
                 cost: allows('costos') || editing === 'new' ? cost : editing.cost,
                 employeeCode: draft.employeeCode,
                 petCode: draft.petCode.trim() || undefined,
+                cancelReason: draft.status === 'cancelada' ? cancelReason : undefined,
               }
               const charging = allows('citas_cobrar') && payload.status === 'completada' && (editing === 'new' || editing.status !== 'completada')
               const method = charging ? payMethod : undefined
@@ -825,6 +862,16 @@ export function Citas() {
                   </option>
                 </select>
               </Field>
+              {draft.status === 'cancelada' ? (
+                <Field label="Motivo de la cancelación">
+                  <textarea
+                    rows={2}
+                    value={draft.cancelReason}
+                    onChange={(event) => patch('cancelReason', event.target.value)}
+                    placeholder="El perrito no se dejó"
+                  />
+                </Field>
+              ) : null}
               {allows('citas_cobrar') && draft.status === 'completada' && (editing === 'new' || editing.status !== 'completada') ? (
                 <>
                   <Field label="Medio de pago">
@@ -940,6 +987,61 @@ export function Citas() {
             <button type="submit" className="btn btn-primary">
               Guardar
             </button>
+          </form>
+        </Dialog>
+      ) : null}
+
+      {cancelTarget ? (
+        <Dialog labelledBy="cancel-title" onClose={() => setCancelTarget(null)}>
+          <form
+            className="dialog"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const reason = cancelReason.trim()
+              if (!reason) {
+                setCancelError('Escribe el motivo de la cancelación.')
+                return
+              }
+              const editingReason = cancelTarget.status === 'cancelada'
+              const result = updateAppointment(
+                cancelTarget.id,
+                editingReason ? { cancelReason: reason } : { status: 'cancelada', cancelReason: reason },
+              )
+              if (!result.ok) {
+                setCancelError(result.error)
+                return
+              }
+              charged(result)
+              setCancelNotice(
+                editingReason
+                  ? `Motivo de #${cancelTarget.folio} actualizado. La constancia sigue guardada.`
+                  : `Cita #${cancelTarget.folio} cancelada. La constancia queda guardada para enviarla al cliente.`,
+              )
+              setCancelTarget(null)
+            }}
+          >
+            <h2 id="cancel-title">{cancelTarget.status === 'cancelada' ? 'Motivo' : 'Cancelar'} #{cancelTarget.folio}</h2>
+            <p className="hint">
+              {formatName(cancelTarget.petName)} · {formatName(cancelTarget.clientName)}. La constancia no se borra: pueden abrirla y mandarla por WhatsApp.
+            </p>
+            <Field label="Motivo de la cancelación">
+              <textarea
+                rows={3}
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                placeholder="El perrito no se dejó"
+                autoFocus
+              />
+            </Field>
+            {cancelError ? <p className="form-error">{cancelError}</p> : null}
+            <div className="overlay-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setCancelTarget(null)}>
+                Volver
+              </button>
+              <button type="submit" className="btn btn-primary">
+                {cancelTarget.status === 'cancelada' ? 'Guardar motivo' : 'Cancelar cita'}
+              </button>
+            </div>
           </form>
         </Dialog>
       ) : null}

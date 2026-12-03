@@ -461,16 +461,44 @@ describe('servidor', () => {
     const limited = await limitedUser('conCancelar', ['citas', 'citas_cancelar', 'negocio'])
     const seen = (await call('GET', '/api/state', undefined, limited.token)).body as AppState
     const pending = seen.appointments.find((item) => item.status === 'pendiente')!
+    const report = pending.report ?? {
+      plan: 'grooming' as const,
+      packageId: 'estandar' as const,
+      address: '',
+      age: '',
+      weight: '',
+      castrated: '' as const,
+      ingreso: {},
+      egreso: {},
+      recommendations: 'No se dejó el corte',
+      photos: [],
+    }
     const forged = {
       ...seen,
-      appointments: seen.appointments.map((item) => (item.id === pending.id ? { ...item, status: 'cancelada' as const } : item)),
+      appointments: seen.appointments.map((item) =>
+        item.id === pending.id ? { ...item, status: 'cancelada' as const, cancelReason: 'El perrito no se dejó', report } : item,
+      ),
       settings: { ...seen.settings, address: 'Nueva dirección 123' },
     }
     const saved = await call('PUT', '/api/state', { base: seen.revision ?? 0, state: forged }, limited.token)
     expect(saved.status).toBe(200)
     const after = (await call('GET', '/api/state', undefined, limited.token)).body as AppState
-    expect(after.appointments.find((item) => item.id === pending.id)!.status).toBe('cancelada')
+    const cancelled = after.appointments.find((item) => item.id === pending.id)!
+    expect(cancelled.status).toBe('cancelada')
+    expect(cancelled.cancelReason).toBe('El perrito no se dejó')
+    expect(cancelled.report?.recommendations).toBe(report.recommendations)
     expect(after.settings.address).toBe('Nueva dirección 123')
+
+    const edited = {
+      ...after,
+      appointments: after.appointments.map((item) => (item.id === pending.id ? { ...item, cancelReason: 'Se asustó con la máquina' } : item)),
+    }
+    const updated = await call('PUT', '/api/state', { base: after.revision ?? 0, state: edited }, limited.token)
+    expect(updated.status).toBe(200)
+    const reason = ((await call('GET', '/api/state', undefined, limited.token)).body as AppState).appointments.find((item) => item.id === pending.id)!
+    expect(reason.status).toBe('cancelada')
+    expect(reason.cancelReason).toBe('Se asustó con la máquina')
+    expect(reason.report?.recommendations).toBe(report.recommendations)
   })
 
   it('leer WhatsApp no alcanza para enviar mensajes', async () => {

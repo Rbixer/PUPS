@@ -88,7 +88,7 @@ export function Usuarios() {
           <p className="eyebrow">Equipo</p>
           <h1>Usuarios</h1>
           <p className="lede">
-            Elige el rol y ajusta módulos y acciones sensibles. Administrador lo puede todo. Recepción arranca con el mostrador. Trabajador arranca con citas, fichas, tareas y su asistencia.
+            Elige el rol y ajusta módulos y acciones sensibles. Administrador lo puede todo. Recepción arranca con el mostrador. Trabajador arranca con citas, cancelar citas, fichas, tareas y su asistencia.
           </p>
         </div>
       </header>

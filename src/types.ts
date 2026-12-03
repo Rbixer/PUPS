@@ -52,8 +52,8 @@ export type Permission =
   | 'respaldo'
   | 'negocio'
 
-/** Versión del esquema de permisos guardado en el usuario (3 = un permiso por módulo y acción sensible). */
-export const PERMISSIONS_VERSION = 3
+/** Versión del esquema de permisos guardado en el usuario (4 = el rol Trabajador también cancela citas). */
+export const PERMISSIONS_VERSION = 4
 
 export type AppointmentStatus = 'pendiente' | 'completada' | 'cancelada'
 
@@ -170,6 +170,8 @@ export type Appointment = {
   date: string
   time: string
   status: AppointmentStatus
+  /** Por qué se canceló. La constancia se conserva para enviarla al cliente. */
+  cancelReason?: string
   clientName: string
   phone: string
   sex: string
