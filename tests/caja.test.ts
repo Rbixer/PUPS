@@ -148,6 +148,27 @@ describe('reporte por método de pago', () => {
     const split = ops.cashSplit(withSales().movements, 'Efectivo')
     expect(split.sinFactura).toEqual({ ventas: 300, servicios: 600 })
   })
+
+  it('la tarjeta y la transferencia no entran a la gaveta ni se pueden depositar como efectivo', () => {
+    const state: AppState = {
+      ...quiet(),
+      movements: [
+        cash(DAY, 100, { folio: 1 }),
+        cash(DAY, 590, { folio: 2, method: 'Tarjeta' }),
+        cash(DAY, 300, { folio: 3, method: 'Transferencia' }),
+        cash(DAY, 40, { folio: 4, method: 'tarjeta' }),
+      ],
+    }
+    const summary = ops.cashSummary(state.movements, DAY, 570)
+    expect(summary.cashIn).toBe(100)
+    expect(summary.expected).toBe(670)
+    expect(summary.byMethod.Tarjeta).toBe(630)
+    expect(summary.byMethod.Transferencia).toBe(300)
+    expect(ops.cashOnHand(state, DAY)).toBe(300)
+    const over = ops.recordDeposit(state, { date: DAY, amount: 301, bank: 'BI', reference: '9', note: '' })
+    expect(over.ok).toBe(false)
+    if (!over.ok) expect(over.error).toMatch(/efectivo/)
+  })
 })
 
 describe('venta con precio modificado y NIT', () => {

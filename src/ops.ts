@@ -1234,12 +1234,24 @@ export type CashSummary = {
   movements: Movement[]
 }
 
+/** Unifica mayúsculas y espacios para que «tarjeta» y «Tarjeta» sean el mismo medio. */
+export function canonicalMethod(method: string) {
+  const key = method.trim().toLocaleLowerCase('es')
+  if (key === 'efectivo') return 'Efectivo'
+  if (key === 'tarjeta') return 'Tarjeta'
+  if (key === 'transferencia') return 'Transferencia'
+  if (key === 'pedido') return 'Pedido'
+  return method.trim() || 'Sin medio'
+}
+
 /** Cobros de venta o de servicio, separados por factura. Las devoluciones restan; aportes y préstamos no entran. */
 export function cashSplit(movements: Movement[], only?: string): CashSplit {
   const split: CashSplit = { facturado: { ventas: 0, servicios: 0 }, sinFactura: { ventas: 0, servicios: 0 } }
+  const wanted = only ? canonicalMethod(only) : ''
   for (const item of movements) {
-    if (item.method === 'Pedido') continue
-    if (only && item.method !== only) continue
+    const method = canonicalMethod(item.method)
+    if (method === 'Pedido') continue
+    if (wanted && method !== wanted) continue
     const refund = item.type === 'egreso' && Boolean(item.reverses && item.saleId)
     if (item.type === 'egreso' && !refund) continue
     const kind = item.saleId ? 'ventas' : item.folio != null || !item.category || item.category === 'Servicio' ? 'servicios' : null
@@ -1257,8 +1269,9 @@ export function methodBreakdown(movements: Movement[]): MethodRow[] {
   const rows = new Map<string, MethodRow>()
   for (const method of ['Efectivo', 'Tarjeta', 'Transferencia']) rows.set(method, { method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 })
   for (const item of movements) {
-    if (item.method === 'Pedido' || item.method === PETTY_CASH) continue
-    const row = rows.get(item.method) ?? { method: item.method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 }
+    const method = canonicalMethod(item.method)
+    if (method === 'Pedido' || item.method === PETTY_CASH) continue
+    const row = rows.get(method) ?? { method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 }
     const refund = item.type === 'egreso' && Boolean(item.reverses && item.saleId)
     if (item.type === 'egreso' && !refund) row.egresos = round2(row.egresos + item.amount)
     else {
@@ -1266,7 +1279,7 @@ export function methodBreakdown(movements: Movement[]): MethodRow[] {
       row[kind] = round2(row[kind] + (refund ? -item.amount : item.amount))
     }
     row.neto = round2(row.ventas + row.servicios + row.otros - row.egresos)
-    rows.set(item.method, row)
+    rows.set(method, row)
   }
   return [...rows.values()].sort((a, b) => (a.method === 'Efectivo' ? -1 : b.method === 'Efectivo' ? 1 : a.method.localeCompare(b.method)))
 }
@@ -1316,16 +1329,17 @@ export function cashSummary(
   let cashOut = 0
   let pending = 0
   for (const item of today) {
-    if (item.method === 'Pedido') {
+    const method = canonicalMethod(item.method)
+    if (method === 'Pedido') {
       if (item.type === 'ingreso') pending += item.amount
       continue
     }
     if (item.method === PETTY_CASH) continue
     const signed = item.type === 'ingreso' ? item.amount : -item.amount
-    byMethod[item.method] = round2((byMethod[item.method] ?? 0) + signed)
+    byMethod[method] = round2((byMethod[method] ?? 0) + signed)
     if (item.type === 'ingreso') income += item.amount
     else expense += item.amount
-    if (item.method === 'Efectivo') {
+    if (method === 'Efectivo') {
       if (item.type === 'ingreso') cashIn += item.amount
       else cashOut += item.amount
     }
@@ -1653,6 +1667,10 @@ export function recordDeposit(state: AppState, input: { date: string; amount: nu
   if (!input.date || input.date > isoDate()) return fail('Elige la fecha del depósito.')
   if (closedOn(state, input.date)) return fail('La caja de ese día ya se cerró. Registra el depósito con la fecha de hoy.')
   if (!input.reference.trim()) return fail('Anota el número de boleta para ubicar el depósito.')
+  const hand = cashOnHand(state, input.date)
+  if (amount > hand) {
+    return fail(`En la gaveta hay ${money(hand)} en efectivo. La tarjeta y la transferencia ya están en el banco y no se depositan como efectivo.`)
+  }
   const deposit: CashDeposit = {
     id: newId(),
     date: input.date,
