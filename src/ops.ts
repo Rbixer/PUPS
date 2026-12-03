@@ -1,4 +1,5 @@
 import { addDays, isoDate, money, newId, normalizePhone } from './format'
+import { appointmentDue } from './visit'
 import { fold, matchProduct, type InventoryImportRow } from './inventoryImport'
 import { applyShopOrder, categoryNames, normalizeCategory, shelfOf, type ShopLine } from './shop'
 import type {
@@ -185,7 +186,7 @@ export function chargeAppointment(
     if (closedOn(state, date)) return `La caja del ${date} ya se cerró. Ese cobro ya no se puede cambiar.`
     return null
   }
-  if (appointment.status !== 'completada' || appointment.cost <= 0) {
+  if (appointment.status !== 'completada' || appointmentDue(appointment) <= 0) {
     if (!auto) return unchanged
     const problem = guard(auto.date)
     if (problem) return fail(problem)
@@ -206,8 +207,8 @@ export function chargeAppointment(
       id: newId(),
       type: 'ingreso',
       date,
-      concept: `Servicio cita #${appointment.folio}`,
-      amount: round2(appointment.cost),
+      concept: chargeConcept(appointment),
+      amount: appointmentDue(appointment),
       method: method ?? 'Efectivo',
       notes: AUTO_CHARGE,
       document: nextDocument(state, 'ingreso'),
@@ -217,14 +218,26 @@ export function chargeAppointment(
     return { ok: true, value: { document: created.document, amount: created.amount, created: true }, patch: { movements: [created, ...movements] } }
   }
   const nextMethod = method && existing.notes === AUTO_CHARGE ? method : existing.method
-  if (existing.amount === appointment.cost && nextMethod === existing.method) return unchanged
+  const due = appointmentDue(appointment)
+  const concept = chargeConcept(appointment)
+  const conceptDrift = Boolean(appointment.coatRecovery) !== existing.concept.includes('Recuperación de manto')
+  if (existing.amount === due && nextMethod === existing.method && !conceptDrift) return unchanged
   const problem = guard(existing.date)
   if (problem) return fail(problem)
   return {
     ok: true,
-    value: { document: existing.document, amount: appointment.cost, created: false },
-    patch: { movements: movements.map((item) => (item.id === existing.id ? { ...item, amount: round2(appointment.cost), method: nextMethod } : item)) },
+    value: { document: existing.document, amount: due, created: false },
+    patch: {
+      movements: movements.map((item) =>
+        item.id === existing.id ? { ...item, amount: due, method: nextMethod, ...(conceptDrift ? { concept } : {}) } : item,
+      ),
+    },
   }
+}
+
+function chargeConcept(appointment: Appointment) {
+  const base = `Servicio cita #${appointment.folio}`
+  return appointment.coatRecovery ? `${base} · Recuperación de manto` : base
 }
 
 /** Mueve existencia sobre una copia del catálogo y devuelve el registro del kárdex. */

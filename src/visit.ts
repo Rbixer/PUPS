@@ -23,6 +23,12 @@ export function priceFor(plan: PlanId, size: string) {
   return TARIFF[plan][size] ?? null
 }
 
+/** Lo que entra a caja: el servicio más la recuperación de manto, si se marcó. */
+export function appointmentDue(appointment: Pick<Appointment, 'cost' | 'coatRecovery' | 'coatRecoveryAmount'>) {
+  const extra = appointment.coatRecovery ? Math.max(0, Number(appointment.coatRecoveryAmount) || 0) : 0
+  return Math.round((Number(appointment.cost) + extra) * 100) / 100
+}
+
 export function planOf(appointment: Appointment): PlanId {
   if (appointment.packageId === 'premium') return 'premium'
   if (appointment.packageId) return 'grooming'
@@ -183,7 +189,7 @@ export function petFiles(appointments: Appointment[]): PetFile[] {
         size: latest.size,
         coat: latest.coat,
         allergies: ordered.find((item) => item.allergies.trim())?.allergies ?? '',
-        age: withReport?.report?.age ?? '',
+        age: ordered.find((item) => item.age?.trim())?.age?.trim() || withReport?.report?.age || '',
         weight: ordered.find((item) => item.report?.weight)?.report?.weight ?? '',
         petCode: ordered.find((item) => item.petCode?.trim())?.petCode,
         visits: ordered,

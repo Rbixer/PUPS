@@ -10,7 +10,7 @@ import { ACCOUNTING_LINKS, linkAllowed, MODULE_GROUPS, moduleAt } from '../src/m
 import { EMPLOYEE_CREDIT, employeeOwed, recordEmployeePurchase, settleEmployeeCredit } from '../src/ops'
 import { createSeed, DATA_VERSION } from '../src/seed'
 import { applyShopOrder, BASE_CATEGORY_NAMES, categoryNames, demoCatalog, normalizeCategory } from '../src/shop'
-import { applyPlan, nextPetCode, planOf, premiumGaps, priceFor, resolvePetCode, SLOT_CAPACITY, slotCount, slotTaken } from '../src/visit'
+import { applyPlan, appointmentDue, nextPetCode, planOf, premiumGaps, priceFor, resolvePetCode, SLOT_CAPACITY, slotCount, slotTaken } from '../src/visit'
 
 describe('formato', () => {
   it('normaliza teléfonos de Guatemala', () => {
@@ -92,6 +92,9 @@ describe('tarifas y agenda', () => {
     expect(priceFor('grooming', 'Pequeño')).toBe(155)
     expect(priceFor('premium', 'Grande')).toBe(340)
     expect(priceFor('grooming', 'Gigante')).toBeNull()
+    expect(priceFor('grooming', 'Toy')).toBeNull()
+    expect(appointmentDue({ cost: 155, coatRecovery: true, coatRecoveryAmount: 40 })).toBe(195)
+    expect(appointmentDue({ cost: 155 })).toBe(155)
   })
 
   it('imprime Premium aunque dientes y glándulas hayan quedado en blanco', () => {

@@ -27,6 +27,7 @@ function fromAppointment(appointment: Appointment): Draft {
   }
   if (!report.photos[0] && appointment.beforePhoto) report.photos[0] = appointment.beforePhoto
   if (!report.photos[2] && appointment.afterPhoto) report.photos[2] = appointment.afterPhoto
+  if (!report.age.trim() && appointment.age?.trim()) report.age = appointment.age.trim()
   return {
     clientName: appointment.clientName,
     phone: appointment.phone,
@@ -181,6 +182,7 @@ export function Constancia({
       breed: draft.breed.trim(),
       sex: draft.sex,
       allergies: draft.allergies.trim(),
+      age: nextReport.age,
       packageId: nextReport.packageId,
       report: nextReport,
       beforePhoto: report.photos[0] ?? '',

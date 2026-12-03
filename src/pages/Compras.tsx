@@ -679,30 +679,32 @@ function History() {
                   </td>
                   <td className="num">{item.stage ? 'Sin precios' : money(item.total)}</td>
                   <td>
-                    {item.stage === 'pedida' ? (
-                      <Tag tone="warn">Por llegar</Tag>
-                    ) : item.stage === 'recibida' ? (
-                      <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
-                    ) : item.terms === 'contado' ? (
-                      <Tag tone="ok">
-                        {item.method} · {item.document}
-                      </Tag>
-                    ) : balance > 0 ? (
-                      <Tag tone="warn">Debe {money(balance)}</Tag>
-                    ) : (
-                      <Tag tone="ok">Crédito pagado</Tag>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        void downloadSupplierPdf(state, item)
-                          .then(() => setPdfError(''))
-                          .catch(() => setPdfError('No se pudo armar el PDF.'))
-                      }}
-                    >
-                      PDF sin precios
-                    </button>
+                    <div className="pay-pair">
+                      {item.stage === 'pedida' ? (
+                        <Tag tone="warn">Por llegar</Tag>
+                      ) : item.stage === 'recibida' ? (
+                        <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
+                      ) : item.terms === 'contado' ? (
+                        <Tag tone="ok">
+                          {item.method} · {item.document}
+                        </Tag>
+                      ) : balance > 0 ? (
+                        <Tag tone="warn">Debe {money(balance)}</Tag>
+                      ) : (
+                        <Tag tone="ok">Crédito pagado</Tag>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          void downloadSupplierPdf(state, item)
+                            .then(() => setPdfError(''))
+                            .catch(() => setPdfError('No se pudo armar el PDF.'))
+                        }}
+                      >
+                        PDF sin precios
+                      </button>
+                    </div>
                   </td>
                 </tr>
               )

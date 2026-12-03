@@ -243,6 +243,87 @@
   .admin .cita-mast { align-items: flex-start; padding: 20px 16px 18px; }
   .admin .cita-mast h2 { font-size: 26px; }
 }
+.admin .cita-form .field-wide { grid-column: 1 / -1; }
+.admin .cita-form .field-wide textarea { min-height: 72px; }
+.admin .client-field { position: relative; z-index: 3; }
+.admin .client-suggest {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--sh-2);
+  max-height: 220px;
+  overflow: auto;
+}
+.admin .client-suggest button {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 8px 10px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.admin .client-suggest button:hover,
+.admin .client-suggest button:focus-visible { background: var(--navy-50); }
+.admin .client-suggest small { color: var(--text-2); font-size: 12px; }
+.admin .pet-picks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.admin .pet-picks button {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--ink);
+  padding: 6px 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin .pet-picks button[aria-pressed='true'] {
+  border-color: var(--navy);
+  background: var(--navy-50);
+  color: var(--navy);
+}
+.admin .coat-extra {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--app-bg);
+}
+.admin .coat-extra .field { max-width: 220px; }
+.admin .slot-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--navy);
+  font-size: 0.82rem;
+  font-style: normal;
+  font-weight: 600;
+}
+.admin .pay-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.admin .pay-pair .btn { flex: 0 0 auto; }
+.admin .biz-table td:has(.pay-pair) {
+  height: auto;
+  white-space: nowrap;
+}
 
 /* En el detalle del día solo se ve la acción principal. El resto vive en Más. */
 .admin .slot-actions {

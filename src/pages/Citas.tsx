@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { COATS, METHODS, SERVICE_NAMES, SEXES, SIZES } from '../catalog'
+import { clientKey, clientProfiles, type ClientProfile } from '../clients'
 import { Constancia } from '../components/Constancia'
 import { DayBoard } from '../components/DayBoard'
 import { Dialog, Field, InvoiceChoice, StatusPill } from '../components/ui'
@@ -8,7 +9,7 @@ import { digits, formatName, isoDate, longDate, money, monthCells, monthStart, m
 import { CONTROL_PACKAGES, packageName, packageOf } from '../grooming'
 import { useStore, type ChargeNote, type Result } from '../store'
 import type { Appointment, AppointmentStatus, GroomingPackage } from '../types'
-import { overlaps, petFiles, petKey, SLOT_CAPACITY, visitMinutes } from '../visit'
+import { appointmentDue, overlaps, petFiles, petKey, SLOT_CAPACITY, visitMinutes, type PetFile } from '../visit'
 
 type Draft = {
   petName: string
@@ -24,9 +25,26 @@ type Draft = {
   size: string
   coat: string
   allergies: string
+  age: string
+  request: string
+  coatRecovery: boolean
+  coatRecoveryAmount: string
   cost: string
   employeeCode: string
   petCode: string
+}
+
+function petFields(pet: PetFile): Pick<Draft, 'petName' | 'breed' | 'sex' | 'size' | 'coat' | 'allergies' | 'age' | 'petCode'> {
+  return {
+    petName: pet.petName,
+    breed: pet.breed,
+    sex: pet.sex || 'Macho',
+    size: pet.size || 'Pequeño',
+    coat: pet.coat,
+    allergies: pet.allergies,
+    age: pet.age,
+    petCode: pet.petCode ?? '',
+  }
 }
 
 function Paw() {
@@ -56,6 +74,10 @@ function blankDraft(): Draft {
     size: 'Pequeño',
     coat: '',
     allergies: '',
+    age: '',
+    request: '',
+    coatRecovery: false,
+    coatRecoveryAmount: '',
     cost: '',
     employeeCode: '',
     petCode: '',
@@ -77,6 +99,10 @@ function fromAppointment(item: Appointment): Draft {
     size: item.size,
     coat: item.coat,
     allergies: item.allergies,
+    age: item.age ?? '',
+    request: item.request ?? '',
+    coatRecovery: Boolean(item.coatRecovery),
+    coatRecoveryAmount: item.coatRecoveryAmount ? String(item.coatRecoveryAmount) : '',
     cost: String(item.cost),
     employeeCode: item.employeeCode ?? '',
     petCode: item.petCode ?? '',
@@ -98,6 +124,7 @@ export function Citas() {
   const [invoiced, setInvoiced] = useState(false)
   const [editing, setEditing] = useState<Appointment | 'new' | null>(null)
   const [draft, setDraft] = useState<Draft>(blankDraft())
+  const [clientFocus, setClientFocus] = useState(false)
   const [formError, setFormError] = useState('')
   const [costTarget, setCostTarget] = useState<Appointment | null>(null)
   const [costValue, setCostValue] = useState('')
@@ -126,7 +153,7 @@ export function Citas() {
         date: today,
         employeeCode: currentUser?.employeeCode ?? '',
         ...(file
-          ? { petName: file.petName, clientName: file.clientName, phone: file.phone, breed: file.breed, sex: file.sex || 'Macho', size: file.size || 'Pequeño', coat: file.coat, allergies: file.allergies }
+          ? { petName: file.petName, clientName: file.clientName, phone: file.phone, breed: file.breed, sex: file.sex || 'Macho', size: file.size || 'Pequeño', coat: file.coat, allergies: file.allergies, age: file.age }
           : {}),
       })
     }
@@ -162,7 +189,7 @@ export function Citas() {
   const needle = query.trim().toLowerCase()
   const matches = (item: Appointment) => {
     if (!needle) return true
-    return [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '']
+    return [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '']
       .join(' ')
       .toLowerCase()
       .includes(needle)
@@ -190,7 +217,7 @@ export function Citas() {
     if (!needle) return
     const latest = state.appointments
       .filter((item) =>
-        [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '']
+        [item.clientName, item.petName, item.phone, item.breed, item.service, String(item.folio), item.employeeCode ?? '', item.request ?? '', item.age ?? '']
           .join(' ')
           .toLowerCase()
           .includes(needle),
@@ -235,6 +262,42 @@ export function Citas() {
 
   function patch<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
+  }
+
+  const profiles = useMemo(() => clientProfiles(state), [state])
+  const clientMatches = useMemo(() => {
+    const query = draft.clientName.trim().toLowerCase()
+    if (query.length < 2) return []
+    return profiles.filter((item) => item.name.toLowerCase().includes(query)).slice(0, 6)
+  }, [profiles, draft.clientName])
+  const pickedProfile = useMemo(() => {
+    const phone = digits(draft.phone).slice(-8)
+    if (phone.length >= 8) {
+      const byPhone = profiles.filter((item) => digits(item.phone).slice(-8) === phone)
+      if (byPhone.length === 1) return byPhone[0]
+    }
+    const name = draft.clientName.trim().toLowerCase()
+    const byName = profiles.filter((item) => item.name.trim().toLowerCase() === name)
+    return byName.length === 1 ? byName[0] : undefined
+  }, [profiles, draft.clientName, draft.phone])
+  const pickedPets = useMemo(() => {
+    if (!pickedProfile) return []
+    return petFiles(state.appointments).filter((pet) => clientKey(pet.phone, pet.clientName) === pickedProfile.key)
+  }, [pickedProfile, state.appointments])
+
+  function petsOf(profile: ClientProfile) {
+    return petFiles(state.appointments).filter((pet) => clientKey(pet.phone, pet.clientName) === profile.key)
+  }
+
+  function chooseClient(profile: ClientProfile) {
+    const pets = petsOf(profile)
+    setDraft((current) => ({
+      ...current,
+      clientName: profile.name,
+      phone: profile.phone || current.phone,
+      ...(pets.length === 1 ? petFields(pets[0]) : {}),
+    }))
+    setClientFocus(false)
   }
 
   function closeMenu(run: () => void) {
@@ -507,8 +570,14 @@ export function Citas() {
                   <span>
                     {formatName(item.clientName)} · {show(item.service)}
                     {packageName(item.packageId) ? ` · ${packageName(item.packageId)}` : ''} · {visitMinutes(item)} min
+                    {item.size?.trim() ? ` · ${item.size.trim()}` : ''}
+                    {item.age?.trim() ? ` · ${item.age.trim()}` : ''}
                     {item.employeeCode ? ` · ${item.employeeCode}` : ''}
                   </span>
+                  {item.coatRecovery ? (
+                    <em className="slot-note">Recuperación de manto{item.coatRecoveryAmount ? ` · ${money(item.coatRecoveryAmount)}` : ''}</em>
+                  ) : null}
+                  {item.request?.trim() ? <span className="hint">{item.request.trim()}</span> : null}
                   {(() => {
                     const peers = state.appointments.filter((other) => overlaps(item, other))
                     if (peers.length === 0) return null
@@ -521,7 +590,7 @@ export function Citas() {
                   })()}
                 </div>
                 <StatusPill status={item.status} />
-                <b className="num">{money(item.cost)}</b>
+                <b className="num">{money(appointmentDue(item))}</b>
                 {actions(item)}
               </article>
             ))}
@@ -578,10 +647,17 @@ export function Citas() {
                 setFormError('El costo debe ser un número válido.')
                 return
               }
+              const extraRaw = draft.coatRecoveryAmount.trim()
+              const extra = extraRaw === '' ? 0 : parseAmount(extraRaw)
+              if (draft.coatRecovery && (!Number.isFinite(extra) || extra < 0)) {
+                setFormError('El cobro de recuperación de manto debe ser un número válido.')
+                return
+              }
               const packageId = draft.packageId || null
               const previous = editing === 'new' ? undefined : editing.report
+              const age = draft.age.trim()
               const report = previous
-                ? { ...previous, packageId: packageId ?? previous.packageId, plan: packageId === 'premium' ? 'premium' as const : packageId ? 'grooming' as const : previous.plan }
+                ? { ...previous, age, packageId: packageId ?? previous.packageId, plan: packageId === 'premium' ? 'premium' as const : packageId ? 'grooming' as const : previous.plan }
                 : undefined
               const payload = {
                 petName: draft.petName.trim(),
@@ -598,6 +674,10 @@ export function Citas() {
                 size: draft.size,
                 coat: draft.coat,
                 allergies: draft.allergies.trim(),
+                age: age || undefined,
+                request: draft.request.trim() || undefined,
+                coatRecovery: draft.coatRecovery || undefined,
+                coatRecoveryAmount: draft.coatRecovery && extra > 0 ? extra : undefined,
                 cost: allows('costos') || editing === 'new' ? cost : editing.cost,
                 employeeCode: draft.employeeCode,
                 petCode: draft.petCode.trim() || undefined,
@@ -636,6 +716,79 @@ export function Citas() {
               </button>
             </header>
             <div className="drawer-grid">
+              <div className="client-field">
+                <Field label="Cliente">
+                  <input
+                    value={draft.clientName}
+                    autoComplete="off"
+                    required
+                    onFocus={() => setClientFocus(true)}
+                    onBlur={() => {
+                      setClientFocus(false)
+                      const name = draft.clientName.trim().toLowerCase()
+                      const exact = profiles.filter((item) => item.name.trim().toLowerCase() === name)
+                      if (exact.length !== 1) return
+                      const pets = petsOf(exact[0])
+                      setDraft((current) => ({
+                        ...current,
+                        clientName: exact[0].name,
+                        phone: current.phone.trim() ? current.phone : exact[0].phone,
+                        ...(pets.length === 1 && !current.petName.trim() ? petFields(pets[0]) : {}),
+                      }))
+                    }}
+                    onChange={(event) => {
+                      patch('clientName', event.target.value)
+                      setClientFocus(true)
+                    }}
+                  />
+                </Field>
+                {clientFocus && clientMatches.length > 0 ? (
+                  <ul className="client-suggest" role="listbox">
+                    {clientMatches.map((profile) => (
+                      <li key={profile.key}>
+                        <button
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => chooseClient(profile)}
+                        >
+                          <strong>{formatName(profile.name)}</strong>
+                          <small>
+                            {profile.phone || 'Sin teléfono'}
+                            {profile.pets.length
+                              ? ` · ${profile.pets.map((pet) => formatName(pet.name)).join(', ')}`
+                              : ''}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+              <Field label="Teléfono">
+                <input value={draft.phone} onChange={(event) => patch('phone', event.target.value)} required />
+              </Field>
+              {pickedProfile && pickedPets.length > 0 ? (
+                <div className="field-wide">
+                  <p className="hint">
+                    {pickedPets.length === 1
+                      ? `Cliente conocido. Se cargaron los datos de ${formatName(pickedPets[0].petName)}. Ajusta solo lo de la mascota.`
+                      : `${formatName(pickedProfile.name)} tiene ${pickedPets.length} mascotas. Elige cuál y ajusta sus datos.`}
+                  </p>
+                  <div className="pet-picks">
+                    {pickedPets.map((pet) => (
+                      <button
+                        key={pet.key}
+                        type="button"
+                        aria-pressed={draft.petName.trim().toLowerCase() === pet.petName.trim().toLowerCase()}
+                        onClick={() => setDraft((current) => ({ ...current, ...petFields(pet) }))}
+                      >
+                        {formatName(pet.petName)}
+                        {pet.breed ? ` · ${pet.breed}` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <Field label="Mascota">
                 <input value={draft.petName} onChange={(event) => patch('petName', event.target.value)} required />
               </Field>
@@ -646,12 +799,6 @@ export function Citas() {
                   onChange={(event) => patch('petCode', event.target.value)}
                   placeholder={editing === 'new' ? 'Se asigna al guardar' : 'P-1001'}
                 />
-              </Field>
-              <Field label="Cliente">
-                <input value={draft.clientName} onChange={(event) => patch('clientName', event.target.value)} required />
-              </Field>
-              <Field label="Teléfono">
-                <input value={draft.phone} onChange={(event) => patch('phone', event.target.value)} required />
               </Field>
               <Field label="Fecha">
                 <input type="date" value={draft.date} onChange={(event) => patch('date', event.target.value)} required />
@@ -700,9 +847,12 @@ export function Citas() {
               <Field label="Raza">
                 <input value={draft.breed} onChange={(event) => patch('breed', event.target.value)} />
               </Field>
+              <Field label="Edad">
+                <input value={draft.age} onChange={(event) => patch('age', event.target.value)} placeholder="2 años" />
+              </Field>
               <Field label="Tamaño">
                 <select value={draft.size} onChange={(event) => patch('size', event.target.value)}>
-                  {SIZES.map((size) => (
+                  {(draft.size && !(SIZES as readonly string[]).includes(draft.size) ? [draft.size, ...SIZES] : SIZES).map((size) => (
                     <option key={size}>{size}</option>
                   ))}
                 </select>
@@ -743,6 +893,38 @@ export function Citas() {
               <Field label="Enf. / alergias">
                 <input value={draft.allergies} onChange={(event) => patch('allergies', event.target.value)} />
               </Field>
+              <div className="field-wide">
+                <Field label="Requerimiento del cliente">
+                  <textarea
+                    rows={2}
+                    value={draft.request}
+                    onChange={(event) => patch('request', event.target.value)}
+                    placeholder="Algo extra además del baño"
+                  />
+                </Field>
+              </div>
+              <div className="field-wide coat-extra">
+                <label className="check-line">
+                  <input
+                    type="checkbox"
+                    checked={draft.coatRecovery}
+                    onChange={(event) => patch('coatRecovery', event.target.checked)}
+                  />
+                  Recuperación de manto
+                </label>
+                <p className="hint">Adicional al servicio. Se cobra aparte del baño y del paquete.</p>
+                {draft.coatRecovery ? (
+                  <Field label="Cobro extra (Q)">
+                    <input
+                      className="num"
+                      inputMode="decimal"
+                      value={draft.coatRecoveryAmount}
+                      onChange={(event) => patch('coatRecoveryAmount', event.target.value)}
+                      placeholder="0.00"
+                    />
+                  </Field>
+                ) : null}
+              </div>
               {allows('costos') || editing === 'new' ? (
                 <Field label="Costo (Q)">
                   <input
@@ -779,7 +961,8 @@ export function Citas() {
           >
             <h2 id="done-title">Completar #{completeTarget.folio}</h2>
             <p className="hint">
-              {formatName(completeTarget.petName)} · {money(completeTarget.cost)}.
+              {formatName(completeTarget.petName)} · {money(appointmentDue(completeTarget))}.
+              {completeTarget.coatRecovery ? ' Incluye recuperación de manto.' : ''}
               {allows('citas_cobrar') ? ' El cobro entra a caja con este medio.' : ' Queda completada. El cobro lo registra quien puede cobrar citas.'}
             </p>
             {allows('citas_cobrar') ? (

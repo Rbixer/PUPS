@@ -180,6 +180,14 @@ export type Appointment = {
   size: string
   coat: string
   allergies: string
+  /** Edad anotada al agendar, por ejemplo «2 años». La constancia la reutiliza. */
+  age?: string
+  /** Pedido extra del cliente, además del baño. */
+  request?: string
+  /** Recuperación de manto: adicional al servicio y se cobra aparte. */
+  coatRecovery?: boolean
+  /** Monto del adicional. El costo de la cita sigue siendo solo el servicio. */
+  coatRecoveryAmount?: number
   cost: number
   /** Código visible de la mascota (P-1001…) para no confundir homónimos. */
   petCode?: string

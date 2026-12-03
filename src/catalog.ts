@@ -25,7 +25,7 @@ export const SERVICES = [
   },
 ] as const
 
-export const SIZES = ['Pequeño', 'Mediano', 'Grande'] as const
+export const SIZES = ['Toy', 'Pequeño', 'Mediano', 'Grande'] as const
 export const SEXES = ['Macho', 'Hembra'] as const
 export const COATS = ['Corto', 'Largo', 'Rizado', 'Duro'] as const
 /** Medios con los que de verdad entra o sale dinero. "Pedido" lo usan solo los pedidos de la tienda por cobrar. */

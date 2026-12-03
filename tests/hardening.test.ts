@@ -56,6 +56,16 @@ describe('cobro de citas', () => {
     expect(income).toMatchObject({ date: today, amount: 150, method: 'Tarjeta' })
   })
 
+  it('la recuperación de manto se cobra aparte del servicio', () => {
+    const seed = createSeed()
+    const charged = apply(seed, ops.chargeAppointment(seed, visit({ coatRecovery: true, coatRecoveryAmount: 40 }), 'Efectivo', true)).state
+    const income = charged.movements.find((item) => item.folio === 5000)!
+    expect(income.amount).toBe(190)
+    expect(income.concept).toContain('Recuperación de manto')
+    const raised = apply(charged, ops.chargeAppointment(charged, visit({ coatRecovery: true, coatRecoveryAmount: 50 }), 'Efectivo', true)).state
+    expect(raised.movements.find((item) => item.folio === 5000)?.amount).toBe(200)
+  })
+
   it('no mueve un cobro de un día ya cerrado', () => {
     const seed = createSeed()
     const charged = apply(seed, ops.chargeAppointment(seed, visit(), 'Efectivo', true)).state
