@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { Dialog, Field } from './ui'
 import { SEXES } from '../catalog'
 import { constanciaPdf, loadJpeg, saveConstanciaPdf } from '../constanciaPdf'
-import { formatName, longDate, money, newId } from '../format'
+import { digits, formatName, longDate, money, newId } from '../format'
+import { useStore } from '../store'
 import { BEHAVIOR_AREAS, EGRESO_GROUPS, EGRESO_ITEMS, GROOMING_PACKAGES, INGRESO_ITEMS, packageLabel, PHOTO_SLOTS, readReport } from '../grooming'
 import { shrinkImage } from '../image'
 import type { Appointment, BehaviorArea, CheckItem, GroomingPackage, GroomingReport, Mark } from '../types'
@@ -74,6 +76,7 @@ export function Constancia({
   /** Devuelve el motivo si no se pudo guardar. */
   onSave: (patch: Partial<Appointment>) => string | null
 }) {
+  const { allows } = useStore()
   const [draft, setDraft] = useState<Draft>(() => fromAppointment(appointment))
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -327,6 +330,11 @@ export function Constancia({
               <button type="button" className="btn btn-ghost btn-sm" onClick={printSheet}>
                 Imprimir
               </button>
+              {allows('whatsapp') && digits(appointment.phone).length >= 8 ? (
+                <Link className="btn btn-ghost btn-sm" to={`/admin/whatsapp?tel=${digits(appointment.phone)}`}>
+                  WhatsApp
+                </Link>
+              ) : null}
               {embedded ? null : (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={close}>
                   Cerrar

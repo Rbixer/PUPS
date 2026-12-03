@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACTION_PARENT, allows, allowsAny, defaultsFor, expandLegacyPermissions, homeFor, nodeAt, NODES, PERMISSIONS, PERMISSIONS_VERSION, resolvePermissions, settingAllowed, toggleAction, toggleModule } from '../src/access'
 import { backupDueDays, parseBackup, snoozeBackupReminder } from '../src/backup'
 import { hashSecret, verifySecret, weakSecret } from '../server/api'
-import { addDays, daysBetween, money, normalizePhone, parseAmount, publicSiteContent, safeLink } from '../src/format'
+import { addDays, daysBetween, money, normalizePhone, parseAmount, publicSiteContent, safeLink, samePhone } from '../src/format'
 import { emptyReport, hardAreas, readReport } from '../src/grooming'
 import { buildMonthReport, packageOfAppointment } from '../src/report'
 import type { Mark } from '../src/types'
@@ -17,6 +17,9 @@ describe('formato', () => {
     expect(normalizePhone('5555 1234')).toBe('+502 55551234')
     expect(normalizePhone('502 5555 1234')).toBe('+502 55551234')
     expect(normalizePhone('+1 305 555 0100')).toBe('+1 305 555 0100')
+    expect(samePhone('+502 5555-1007', '50255551007')).toBe(true)
+    expect(samePhone('55551007', '+502 55551007')).toBe(true)
+    expect(samePhone('55551007', '55551005')).toBe(false)
   })
 
   it('suma días y cuenta diferencias entre fechas ISO', () => {

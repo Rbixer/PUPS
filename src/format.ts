@@ -145,6 +145,17 @@ export function normalizePhone(phone: string) {
   return phone.trim()
 }
 
+/** Misma línea aunque una tenga 502 y la otra solo los 8 dígitos. */
+export function phoneKey(phone: string) {
+  return digits(normalizePhone(phone))
+}
+
+export function samePhone(left: string, right: string) {
+  const a = phoneKey(left)
+  const b = phoneKey(right)
+  return a.length >= 8 && a === b
+}
+
 export function newId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     try {

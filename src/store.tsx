@@ -3,7 +3,7 @@ import { allows as userAllows, allowsAny, settingAllowed } from './access'
 import { emitIncoming, incomingCount } from './chime'
 import { parseBackup } from './backup'
 import { createSeed, DATA_VERSION } from './seed'
-import { digits, newId, normalizePhone } from './format'
+import { newId, normalizePhone, samePhone } from './format'
 import { installedApp } from './standalone'
 import * as ops from './ops'
 import { resolvePetCode, slotTaken } from './visit'
@@ -1069,11 +1069,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         run(null, (current) => ({ ok: true, value: null, patch: { settings: { ...current.settings, ...patch } } }))
       },
       ensureThread: (phone, name, petName) => {
-        if (!can('whatsapp_enviar')) return null
-        const key = digits(phone)
-        const found = state.conversations.find((item) => digits(item.phone) === key)
+        const found = state.conversations.find((item) => samePhone(item.phone, phone))
         if (found) return found.id
-        const next: Conversation = { id: newId(), phone: phone.trim(), name: name.trim() || 'Cliente', petName: petName.trim(), unread: 0, messages: [] }
+        if (!can('whatsapp_enviar')) return null
+        const next: Conversation = {
+          id: newId(),
+          phone: normalizePhone(phone.trim()) || phone.trim(),
+          name: name.trim() || 'Cliente',
+          petName: petName.trim(),
+          unread: 0,
+          messages: [],
+        }
         const result = run('whatsapp_enviar', (current) => ({ ok: true, value: next.id, patch: { conversations: [next, ...current.conversations] } }))
         return result.ok ? result.value : null
       },

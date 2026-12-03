@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { EmojiPicker } from '../components/EmojiPicker'
 import { Field, Flash } from '../components/ui'
 import { Linkified, MediaView } from '../components/WaMedia'
-import { MEDIA_LABEL, digits, formatName } from '../format'
+import { MEDIA_LABEL, digits, formatName, samePhone } from '../format'
 import { useStore } from '../store'
 import type { WaDelivery } from '../types'
 
@@ -51,6 +51,7 @@ export function WhatsApp() {
   const [behind, setBehind] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
   const [openOnPhone, setOpenOnPhone] = useState(false)
+  const askedForNumber = useRef(false)
   const [savedLine, setSavedLine] = useState(false)
   const [lineTouched, setLineTouched] = useState(false)
   const [sending, setSending] = useState(false)
@@ -87,17 +88,26 @@ export function WhatsApp() {
   useEffect(() => {
     const tel = params.get('tel')
     if (!tel) return
-    const match = state.appointments.find((item) => digits(item.phone) === digits(tel))
+    const match = state.appointments.find((item) => samePhone(item.phone, tel))
     const id = ensureThread(tel, match?.clientName || 'Cliente', match?.petName || '')
-    setActiveId(id)
-    setOpenOnPhone(true)
+    askedForNumber.current = true
+    if (id) {
+      setActiveId(id)
+      setOpenOnPhone(true)
+      setError('')
+    } else {
+      setActiveId(null)
+      setError('No hay un chat con ese número.')
+    }
     setParams({}, { replace: true })
   }, [params, setParams, state.appointments, ensureThread])
 
   useEffect(() => {
-    if (activeId && threads.some((item) => item.id === activeId)) return
+    // Si la cita pidió un número, no sustituirlo por el primer chat de la lista.
+    if (params.get('tel') || askedForNumber.current) return
+    if (activeId) return
     setActiveId(threads[0]?.id ?? null)
-  }, [threads, activeId])
+  }, [threads, activeId, params])
 
   const active = threads.find((item) => item.id === activeId) ?? null
 
