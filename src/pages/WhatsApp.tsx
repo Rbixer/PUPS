@@ -47,6 +47,7 @@ export function WhatsApp() {
   photoUrl.current = photo?.url ?? null
   const log = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const holding = useRef(false)
   const [behind, setBehind] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
   const [savedLine, setSavedLine] = useState(false)
@@ -105,13 +106,18 @@ export function WhatsApp() {
   const shown = active?.messages.length ?? 0
   const latestId = active?.messages.at(-1)?.id ?? ''
 
-  function nearBottom(box: HTMLElement) {
-    return box.scrollHeight - box.scrollTop - box.clientHeight < 96
+  function awayFromLatest(box: HTMLElement) {
+    return box.scrollHeight - box.scrollTop - box.clientHeight
   }
 
   function pinLatest(force: boolean) {
     const box = log.current
-    if (!box || (!force && !stick.current)) return
+    if (!box || holding.current) return
+    // Si la persona ya se apartó del final, un cambio de tamaño no la regresa.
+    if (!force && (awayFromLatest(box) >= 28 || !stick.current)) {
+      if (awayFromLatest(box) >= 28) stick.current = false
+      return
+    }
     box.scrollTop = box.scrollHeight
   }
 
@@ -124,7 +130,6 @@ export function WhatsApp() {
     run()
     const frame = requestAnimationFrame(run)
     const observer = new ResizeObserver(() => pinLatest(false))
-    observer.observe(box)
     for (const child of box.children) observer.observe(child)
     return () => {
       cancelAnimationFrame(frame)
@@ -316,10 +321,19 @@ export function WhatsApp() {
             <div
               className="wa-log"
               ref={log}
+              onPointerDown={() => {
+                holding.current = true
+              }}
+              onPointerUp={() => {
+                holding.current = false
+              }}
+              onPointerCancel={() => {
+                holding.current = false
+              }}
               onScroll={() => {
                 const box = log.current
                 if (!box) return
-                const near = nearBottom(box)
+                const near = awayFromLatest(box) < 28
                 stick.current = near
                 if (near) setBehind(false)
               }}

@@ -580,16 +580,27 @@
 .admin .wa-shell > .wa-list,
 .admin .wa-shell > .wa-thread {
   min-height: 0;
+  min-width: 0;
   height: 100%;
-  overflow: hidden;
 }
-.admin .wa-list,
-.admin .wa-log {
+.admin .wa-shell > .wa-thread { overflow: hidden; }
+/* La lista y el hilo son flex, no grid: en iOS y en la PWA un grid con overflow no responde al dedo. */
+.admin .wa-shell > .wa-list,
+.admin .wa-thread > .wa-log {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: auto;
 }
-.admin .wa-log { overflow-anchor: none; }
+.admin .wa-log { align-items: flex-start; overflow-anchor: none; }
+.admin .wa-log .bubble.out { align-self: flex-end; }
+.admin .wa-row,
+.admin .wa-log .bubble { touch-action: pan-y; }
 .admin .wa-thread { grid-template-rows: auto minmax(0, 1fr) auto auto; }
 .admin .wa-setup summary {
   cursor: pointer;
