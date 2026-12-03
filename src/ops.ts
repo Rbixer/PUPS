@@ -1374,6 +1374,19 @@ export function cashSummary(
   }
 }
 
+/** Un resumen por día. El día siguiente arranca con el efectivo con el que cerró el anterior. */
+export function dailyCash(movements: Movement[], deposits: CashDeposit[], from: string, to: string, opening: number) {
+  const days: CashSummary[] = []
+  if (!from || !to || from > to) return days
+  let carry = round2(opening)
+  for (let day = from; days.length < 400 && day <= to; day = addDays(day, 1)) {
+    const summary = cashSummary(movements, day, carry, { deposits })
+    days.push(summary)
+    carry = summary.expected
+  }
+  return days
+}
+
 /** Cierra de un golpe todos los días desde el corte anterior; arranca con el efectivo que ese corte contó. */
 export type SlipInput = {
   kind: DepositKind

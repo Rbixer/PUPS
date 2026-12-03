@@ -1,3 +1,5 @@
+import type { CloseFormDay, ExpenseRow, FormRow } from './closePdf'
+import { money } from './format'
 import { installedApp } from './standalone'
 
 const PAGE_W = 612
@@ -121,6 +123,203 @@ export function constanciaPdf(input: ConstanciaPdfInput) {
     write(title, 8, true, '5C6168')
     for (const line of lines) write(line, 10, false, '17191D')
     gap(6)
+  }
+}
+
+type GridCell = { text: string; align?: 'left' | 'right' | 'center'; bold?: boolean }
+type GridRow = { cells: GridCell[]; fill?: number; size?: number }
+
+function fitLine(value: string, size: number, width: number) {
+  const clean = value.trim()
+  if (!clean || measure(clean, size) <= width) return clean
+  let out = ''
+  for (const char of clean) {
+    if (measure(`${out}${char}...`, size) > width) return `${out}...`
+    out += char
+  }
+  return out
+}
+
+function paintGrid(commands: string[], x: number, top: number, widths: number[], rows: GridRow[], rowH = 15) {
+  const width = widths.reduce((sum, item) => sum + item, 0)
+  let y = top
+  for (const row of rows) {
+    const height = rowH
+    y -= height
+    if (row.fill != null) commands.push(`${row.fill} ${row.fill} ${row.fill} rg ${num(x)} ${num(y)} ${num(width)} ${num(height)} re f`)
+    commands.push(`0.28 0.28 0.28 RG 0.6 w ${num(x)} ${num(y)} ${num(width)} ${num(height)} re S`)
+    let cursor = x
+    const size = row.size ?? 7
+    widths.forEach((cellWidth, index) => {
+      if (index > 0) commands.push(`0.28 0.28 0.28 RG 0.45 w ${num(cursor)} ${num(y)} m ${num(cursor)} ${num(y + height)} l S`)
+      const cell = row.cells[index] ?? { text: '' }
+      const shown = fitLine(cell.text, size, cellWidth - 6)
+      if (shown) {
+        const textWidth = measure(shown, size)
+        const align = cell.align ?? 'left'
+        const left = align === 'right' ? cursor + cellWidth - 3 - textWidth : align === 'center' ? cursor + (cellWidth - textWidth) / 2 : cursor + 3
+        text(commands, shown, left, y + 4.2, size, Boolean(cell.bold), '17191D')
+      }
+      cursor += cellWidth
+    })
+  }
+  return y
+}
+
+const qtyText = (value: number) => (value ? String(value) : '')
+const amountText = (value: number, keepZero = true) => (value || keepZero ? money(value) : '')
+
+function docRows(rows: FormRow[], totalLabel: string): GridRow[] {
+  const qty = rows.reduce((sum, row) => sum + row.qty, 0)
+  const amount = rows.reduce((sum, row) => sum + row.amount, 0)
+  return [
+    ...rows.map((row) => ({ cells: [{ text: row.label }, { text: qtyText(row.qty), align: 'right' as const }, { text: amountText(row.amount), align: 'right' as const }] })),
+    { fill: 0.9, cells: [{ text: totalLabel, bold: true }, { text: qtyText(qty), align: 'right', bold: true }, { text: money(amount), align: 'right', bold: true }] },
+  ]
+}
+
+function expenseRows(rows: ExpenseRow[], total: number): GridRow[] {
+  const shown = rows.slice(0, 12)
+  const body: GridRow[] = shown.map((row) => ({ cells: [{ text: row.concept }, { text: money(row.amount), align: 'right' }] }))
+  if (rows.length > shown.length) {
+    const rest = rows.slice(shown.length).reduce((sum, row) => sum + row.amount, 0)
+    body.push({ cells: [{ text: `Y ${rows.length - shown.length} gastos más` }, { text: money(rest), align: 'right' }] })
+  }
+  if (!body.length) body.push({ cells: [{ text: 'Sin gastos este día' }, { text: '', align: 'right' }] })
+  body.push({ cells: [{ text: 'TOTAL GASTOS', bold: true }, { text: money(total), align: 'right', bold: true }] })
+  return body
+}
+
+/** Una hoja por día, con la tabla del cierre que se llena en el local. */
+export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
+  const pages: Page[] = []
+  let page: Page = { commands: [], images: [] }
+  const open = () => {
+    page = { commands: [], images: [] }
+    pages.push(page)
+  }
+  const commands = () => page.commands
+
+  if (!input.days.length) {
+    open()
+    text(commands(), "PUP'S · Pet Shop y Grooming", MARGIN, PAGE_H - MARGIN, 12, true, '17191D')
+    text(commands(), 'Todavía no hay cortes.', MARGIN, PAGE_H - MARGIN - 22, 11, false, '17191D')
+    return build(pages, input.title)
+  }
+
+  for (const day of input.days) drawForm(day)
+  return build(pages, input.title)
+
+  function drawForm(day: CloseFormDay) {
+    open()
+    const draw = commands()
+    const title = 'PUPS PETSHOP & GROOMING'
+    text(draw, title, (PAGE_W - measure(title, 13)) / 2, 748, 13, true, '17191D')
+
+    const headTop = 732
+    const headH = 42
+    const leftX = 36
+    const leftW = 268
+    const rightX = 320
+    const rightW = 256
+    paintGrid(draw, leftX, headTop, [92, leftW - 92], [
+      { cells: [{ text: 'CORTE DE CAJA No.', bold: true }, { text: day.number, align: 'center', bold: true }] },
+      { cells: [{ text: 'FECHA:', bold: true }, { text: day.pending ? `${day.when} (sin cerrar)` : day.when }] },
+    ], headH / 2)
+    paintGrid(draw, rightX, headTop, [112, rightW - 112], [
+      { cells: [{ text: 'CAJA REGISTRADORA No.', bold: true }, { text: day.register, align: 'center', bold: true }] },
+      { cells: [{ text: 'RESPONSABLE:', bold: true }, { text: day.responsable }] },
+    ], headH / 2)
+
+    const columns = [148, 50, 70]
+    let left = 676
+    left = paintGrid(draw, leftX, left, [leftW], [{ fill: 0.84, cells: [{ text: 'DOCUMENTOS', align: 'center', bold: true }] }])
+    left = paintGrid(draw, leftX, left, columns, [
+      { fill: 0.92, cells: [{ text: 'DOCUMENTOS', bold: true }, { text: 'CANTIDAD', align: 'center', bold: true }, { text: 'IMPORTE', align: 'center', bold: true }] },
+      ...docRows(day.documents, 'TOTALES:'),
+    ])
+    left -= 12
+    left = paintGrid(draw, leftX, left, [leftW], [{ fill: 0.84, cells: [{ text: 'DETALLE DE CHEQUES Y TARJETAS', align: 'center', bold: true }] }])
+    left = paintGrid(draw, leftX, left, columns, [
+      { fill: 0.92, cells: [{ text: 'DOCUMENTOS', bold: true }, { text: 'CANTIDAD', align: 'center', bold: true }, { text: 'IMPORTE', align: 'center', bold: true }] },
+      ...docRows(day.payments, 'TOTALES:'),
+    ])
+    left -= 12
+    left = paintGrid(draw, leftX, left, [158, leftW - 158], [
+      { fill: 0.92, cells: [{ text: 'FONDO DE SENCILLO:', bold: true }, { text: money(day.float), align: 'right', bold: true }] },
+    ])
+    left -= 12
+    left = paintGrid(draw, leftX, left, [leftW], [{ fill: 0.84, cells: [{ text: 'GASTOS DEL DÍA', align: 'center', bold: true }] }])
+    const gastosBottom = paintGrid(draw, leftX, left, [188, leftW - 188], [
+      { fill: 0.92, cells: [{ text: 'CONCEPTO', bold: true }, { text: 'IMPORTE', align: 'center', bold: true }] },
+      ...expenseRows(day.expenses, day.expenseTotal).map((row, index, all) => (index === all.length - 1 ? { ...row, fill: 0.9 } : row)),
+    ])
+
+    const billAmount = (value: number) => (value ? value.toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '')
+    const billW = [58, 22, 48, 58, 22, 48]
+    let right = 676
+    right = paintGrid(draw, rightX, right, [rightW], [{ fill: 0.84, cells: [{ text: 'DETALLE DE BILLETES Y MONEDAS', align: 'center', bold: true }] }])
+    const billRows: GridRow[] = day.bills.map((bill, index) => {
+      const coin = day.coins[index] ?? { label: '', qty: 0, amount: 0 }
+      return {
+        cells: [
+          { text: bill.label },
+          { text: qtyText(bill.qty), align: 'right' },
+          { text: billAmount(bill.amount), align: 'right' },
+          { text: coin.label },
+          { text: qtyText(coin.qty), align: 'right' },
+          { text: billAmount(coin.amount), align: 'right' },
+        ],
+      }
+    })
+    const billTotal = day.bills.reduce((sum, row) => sum + row.amount, 0)
+    const coinTotal = day.coins.reduce((sum, row) => sum + row.amount, 0)
+    right = paintGrid(draw, rightX, right, billW, [
+      {
+        fill: 0.92,
+        size: 6,
+        cells: [
+          { text: 'BILLETES', align: 'center', bold: true },
+          { text: 'CANT.', align: 'center', bold: true },
+          { text: 'IMPORTE', align: 'center', bold: true },
+          { text: 'MONEDAS', align: 'center', bold: true },
+          { text: 'CANT.', align: 'center', bold: true },
+          { text: 'IMPORTE', align: 'center', bold: true },
+        ],
+      },
+      ...billRows,
+      {
+        fill: 0.9,
+        cells: [
+          { text: 'TOTAL', align: 'center', bold: true },
+          { text: '' },
+          { text: billAmount(billTotal) || '0.00', align: 'right', bold: true },
+          { text: 'TOTAL', align: 'center', bold: true },
+          { text: '' },
+          { text: billAmount(coinTotal) || '0.00', align: 'right', bold: true },
+        ],
+      },
+    ])
+
+    const summaryTop = right - 14
+    const summaryBottom = paintGrid(draw, rightX, summaryTop, [164, rightW - 164], [
+      { cells: [{ text: 'VENTA TOTAL', bold: true }, { text: money(day.ventaTotal), align: 'right', bold: true }] },
+      { size: 5.5, cells: [{ text: '(-) CHEQUES, TARJETAS, DEPÓSITOS, TRANSFERENCIAS' }, { text: money(day.nonCash), align: 'right' }] },
+      { cells: [{ text: 'TOTAL PRODUCTOS', bold: true }, { text: money(day.productos), align: 'right', bold: true }] },
+      { fill: 0.84, cells: [{ text: 'TOTAL A ENTREGAR', bold: true }, { text: money(day.entregar), align: 'right', bold: true }] },
+    ], 18)
+
+    const sign = (value: string, center: number, y: number, size: number, bold: boolean, color: string) => {
+      const shown = fitLine(value, size, 200)
+      if (!shown.trim()) return
+      text(draw, shown, center - measure(shown, size) / 2, y, size, bold, color)
+    }
+    const signBase = Math.min(gastosBottom, summaryBottom) - 28
+    sign(day.entrega, 150, signBase, 9, true, '17191D')
+    sign('ENTREGA', 150, signBase - 14, 8, false, '5C6168')
+    sign(day.recibe, 450, signBase, 9, true, '17191D')
+    sign('RECIBE', 450, signBase - 14, 8, false, '5C6168')
+    sign('REVISÓ: CONTABILIDAD', PAGE_W / 2, signBase - 36, 8, false, '5C6168')
   }
 }
 

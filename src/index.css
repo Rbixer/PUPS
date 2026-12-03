@@ -324,6 +324,18 @@
   height: auto;
   white-space: nowrap;
 }
+.admin .day-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.admin .biz-table td:has(.day-pair) {
+  height: auto;
+  white-space: nowrap;
+}
 
 /* En el detalle del día solo se ve la acción principal. El resto vive en Más. */
 .admin .slot-actions {

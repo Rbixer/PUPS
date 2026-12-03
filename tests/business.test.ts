@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { defaultsFor } from '../src/access'
 import { alertBadges, buildAlerts, openCashDays } from '../src/alerts'
 import { clientProfiles } from '../src/clients'
-import { supplierOrderPdf } from '../src/constanciaPdf'
-import { addDays, isoDate } from '../src/format'
+import { closeDaySheets } from '../src/closePdf'
+import { cashClosePdf, supplierOrderPdf } from '../src/constanciaPdf'
+import { addDays, isoDate, longDate } from '../src/format'
 import { balanceSheet, balances, buildJournal, incomeStatement } from '../src/ledger'
 import * as ops from '../src/ops'
 import type { Op } from '../src/ops'
@@ -433,8 +434,57 @@ describe('corte de caja', () => {
     state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 300, note: '' })).state
     const second = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 380, note: '' }))
     expect(second.value).toMatchObject({ from: '2026-01-06', opening: 300, expected: 380, difference: 0 })
+    const days = ops.dailyCash(state.movements, [], '2026-01-06', '2026-01-07', 300)
+    expect(days.map((day) => [day.date, day.expected])).toEqual([
+      ['2026-01-06', 350],
+      ['2026-01-07', 380],
+    ])
     expect(ops.closedOn(second.state, '2026-01-06')).toBe(true)
     expect(ops.recordSale(second.state, { clientName: '', phone: '', date: '2026-01-06', lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
+  })
+
+  it('el PDF del corte resta tarjeta, cheque y transferencia de la venta y lista los gastos', () => {
+    const movements = [
+      cash('2026-01-06', 50, { folio: 2 }),
+      cash('2026-01-06', 40, { folio: 3, method: 'Tarjeta' }),
+      cash('2026-01-06', 15, { type: 'egreso', concept: 'Shampoo de uso', category: 'Compras', method: 'Efectivo' }),
+      cash('2026-01-07', 30, { folio: 4 }),
+      cash('2026-01-07', 25, { saleId: 's1', method: 'Efectivo' }),
+      cash('2026-01-07', 10, { folio: 5, method: 'Cheque' }),
+    ]
+    let state = { ...quiet(), movements }
+    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 200, note: '' })).state
+    const closed = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 290, note: '' })).value
+    expect(closed.from).toBe('2026-01-06')
+    const sheets = closeDaySheets(
+      { ...closed, count: { bills: { '100': 2 }, coins: { '0.5': 4 } }, closedLabel: 'Cerrado' },
+      movements,
+      { number: 2, responsable: 'Isabella Dominguez', recibe: 'Monica Martinez' },
+    )
+    expect(sheets.map((item) => item.date)).toEqual(['2026-01-06', '2026-01-07'])
+    expect(sheets[0]).toMatchObject({
+      ventaTotal: 90,
+      nonCash: 40,
+      productos: 0,
+      entregar: 50,
+      expenseTotal: 15,
+      float: 200,
+    })
+    expect(sheets[0].payments.find((row) => row.label === 'TARJETAS')).toMatchObject({ qty: 1, amount: 40 })
+    expect(sheets[0].bills.every((row) => row.qty === 0)).toBe(true)
+    expect(sheets[1]).toMatchObject({ ventaTotal: 65, nonCash: 10, productos: 25, entregar: 55, float: 235 })
+    expect(sheets[1].payments.find((row) => row.label === 'CHEQUES')).toMatchObject({ amount: 10 })
+    expect(sheets[1].bills.find((row) => row.label === 'Q 100.00')).toMatchObject({ qty: 2, amount: 200 })
+    expect(sheets[1].coins.find((row) => row.label === 'Q 0.50')).toMatchObject({ qty: 4, amount: 2 })
+    const file = new TextDecoder('latin1').decode(cashClosePdf({ title: 'Corte de caja', days: sheets }))
+    const hex = (value: string) => [...value].map((char) => char.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+    expect(file.startsWith('%PDF-1.4')).toBe(true)
+    expect(file).toContain('/Count 2')
+    expect(file).toContain(hex('TOTAL A ENTREGAR'))
+    expect(file).toContain(hex('GASTOS DEL'))
+    expect(file).toContain(hex('Shampoo de uso'))
+    expect(file).toContain(hex('Isabella Dominguez'))
+    expect(file).toContain(hex(longDate('2026-01-06')))
   })
 
   it('un depósito baja el efectivo esperado y queda fuera de los gastos', () => {

@@ -1,4 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
+import { closeDaySheets } from '../closePdf'
+import { cashClosePdf, saveConstanciaPdf } from '../constanciaPdf'
 import { amountOf, Field, Flash, Metrics, Tag } from '../components/ui'
 import { count, isoDate, longDate, money } from '../format'
 import { shrinkImage } from '../image'
@@ -59,7 +61,7 @@ function stamp(value: string) {
 }
 
 export function CorteCaja() {
-  const { state, closeCash } = useStore()
+  const { state, closeCash, currentUser } = useStore()
   const [date, setDate] = useState(isoDate())
   const [opening, setOpening] = useState(() => String(state.settings.cashFloat ?? 0))
   const [bills, setBills] = useState<Record<string, string>>({})
@@ -188,6 +190,38 @@ export function CorteCaja() {
     setCoins({})
     setSlips({ servicios: blankSlip(), ventas: blankSlip() })
     setNote('')
+  }
+
+  const orderedCloses = [...closes].sort((a, b) => a.date.localeCompare(b.date))
+
+  function sheetsOf(item: CashClose) {
+    const who = names.get(item.closedBy ?? '') || ''
+    const number = orderedCloses.findIndex((close) => close.id === item.id) + 1
+    return closeDaySheets({ ...item, closedLabel: who || 'Cerrado' }, state.movements, {
+      number,
+      responsable: who,
+      recibe: 'Monica Martinez',
+    })
+  }
+
+  const openSheets = closeDaySheets({ date: summary.date, from: summary.from, opening: summary.opening, count: touched ? draft : undefined }, state.movements, {
+    number: orderedCloses.length + 1,
+    responsable: currentUser?.name || '',
+    recibe: 'Monica Martinez',
+  })
+
+  async function downloadSheets(days: ReturnType<typeof closeDaySheets>, filename: string) {
+    try {
+      const result = await saveConstanciaPdf(cashClosePdf({ title: 'Corte de caja', days }), filename)
+      if (result !== 'cancel') setNotice(result === 'shared' ? 'El PDF quedó listo para compartir.' : 'El PDF del corte quedó descargado.')
+      setError('')
+    } catch {
+      setError('No se pudo armar el PDF del corte.')
+    }
+  }
+
+  function downloadAll() {
+    return downloadSheets(orderedCloses.flatMap((item) => sheetsOf(item)), 'cortes-por-dia.pdf')
   }
 
   return (
@@ -449,6 +483,7 @@ export function CorteCaja() {
         count={closed ? closed.count : touched ? draft : undefined}
         deposits={state.deposits ?? []}
         names={names}
+        onPdf={() => void downloadSheets(closed ? sheetsOf(closed) : openSheets, `corte-${(closed ?? summary).date}.pdf`)}
       />
 
       {noAccounts ? null : <BankAccounts />}
@@ -458,7 +493,12 @@ export function CorteCaja() {
       <div className="ledger">
         <header className="module-bar">
           <h2>Cortes anteriores</h2>
-          <span>{closes.length}</span>
+          <div className="row-actions no-print">
+            <span>{closes.length}</span>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={closes.length === 0} onClick={() => void downloadAll()}>
+              PDF por día
+            </button>
+          </div>
         </header>
         {closes.length === 0 ? (
           <p className="empty empty-inset">Todavía no hay cortes.</p>
@@ -485,9 +525,14 @@ export function CorteCaja() {
                     return (
                       <tr key={item.id} className={item.id === closed?.id ? 'is-picked' : ''}>
                         <td>
-                          <button type="button" className="linkish" onClick={() => setDate(item.date)}>
-                            {range(item.from ?? item.date, item.date)}
-                          </button>
+                          <div className="day-pair">
+                            <button type="button" className="linkish" onClick={() => setDate(item.date)}>
+                              {range(item.from ?? item.date, item.date)}
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void downloadSheets(sheetsOf(item), `corte-${item.date}.pdf`)}>
+                              PDF
+                            </button>
+                          </div>
                         </td>
                         <td className="num">{money(splitTotal(itemSplit.facturado))}</td>
                         <td className="num">{money(splitTotal(itemSplit.sinFactura))}</td>
@@ -576,6 +621,7 @@ function CloseReport({
   count: counted,
   deposits,
   names,
+  onPdf,
 }: {
   closed?: CashClose
   summary: Summary
@@ -584,6 +630,7 @@ function CloseReport({
   count?: CashCount
   deposits: CashDeposit[]
   names: Map<string, string>
+  onPdf: () => void
 }) {
   const totals = countTotals(counted)
   const slipRows = closed?.slips ?? []
@@ -606,6 +653,9 @@ function CloseReport({
         <h2>{closed ? 'Reporte del cierre' : 'Vista previa del cierre'}</h2>
         <div className="row-actions no-print">
           {closed ? <Tag tone="ok">Cerrado</Tag> : <Tag tone="warn">Abierto</Tag>}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onPdf}>
+            Descargar PDF
+          </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={print}>
             Imprimir reporte
           </button>
