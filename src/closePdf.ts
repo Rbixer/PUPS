@@ -1,9 +1,10 @@
 import { longDate } from './format'
 import { canonicalMethod, dailyCash, round2 } from './ops'
-import type { CashClose, CashCount, Movement } from './types'
+import type { BankAccount, CashClose, CashCount, Movement } from './types'
 
 export type FormRow = { label: string; qty: number; amount: number }
 export type ExpenseRow = { concept: string; amount: number }
+export type AccountRow = { name: string; number: string }
 
 /** Una hoja del corte, con la forma del cierre diario. */
 export type CloseFormDay = {
@@ -26,6 +27,8 @@ export type CloseFormDay = {
   nonCash: number
   productos: number
   entregar: number
+  /** Dos cuentas: servicios y ventas. El número sale de las cuentas activas del corte. */
+  accounts: AccountRow[]
 }
 
 const FORM_BILLS = [100, 50, 20, 10, 5, 1]
@@ -62,15 +65,29 @@ function blank(): { qty: number; amount: number } {
   return { qty: 0, amount: 0 }
 }
 
+/** Las dos cuentas donde depositan: una de servicios y otra de ventas. */
+export function twoDepositAccounts(accounts: BankAccount[]): AccountRow[] {
+  const active = accounts.filter((item) => item.active)
+  const pick = (use: BankAccount['use'], skip?: BankAccount) => active.find((item) => item !== skip && item.use === use)
+  const first = pick('servicios') ?? pick('ambas') ?? active[0]
+  const second = pick('ventas', first) ?? active.find((item) => item !== first && item.use === 'ambas') ?? active.find((item) => item !== first)
+  const row = (item: BankAccount | undefined, index: number): AccountRow => ({
+    name: item ? [item.name, item.bank].filter(Boolean).join(' · ') : `Cuenta ${index}`,
+    number: item?.number ?? '',
+  })
+  return [row(first, 1), row(second, 2)]
+}
+
 /** Arma una hoja por día. El total a entregar es la venta del día menos cheques, tarjetas, depósitos y transferencias. */
 export function closeDaySheets(
   close: Pick<CashClose, 'date' | 'from' | 'opening' | 'count'> & { closedLabel?: string },
   movements: Movement[],
-  meta: { number?: number; responsable?: string; recibe?: string } = {},
+  meta: { number?: number; responsable?: string; recibe?: string; accounts?: BankAccount[] } = {},
 ): CloseFormDay[] {
   const from = close.from ?? close.date
   const days = dailyCash(movements, [], from, close.date, close.opening)
   const closed = close.closedLabel != null
+  const accounts = twoDepositAccounts(meta.accounts ?? [])
   const sheets: CloseFormDay[] = []
   for (const day of days) {
     const last = day.date === close.date
@@ -139,6 +156,7 @@ export function closeDaySheets(
       nonCash,
       productos,
       entregar: round2(venta - nonCash),
+      accounts,
     })
   }
   return sheets

@@ -201,6 +201,7 @@ export function CorteCaja() {
       number,
       responsable: who,
       recibe: 'Monica Martinez',
+      accounts: state.settings.bankAccounts,
     })
   }
 
@@ -208,6 +209,7 @@ export function CorteCaja() {
     number: orderedCloses.length + 1,
     responsable: currentUser?.name || '',
     recibe: 'Monica Martinez',
+    accounts: state.settings.bankAccounts,
   })
 
   async function downloadSheets(days: ReturnType<typeof closeDaySheets>, filename: string) {

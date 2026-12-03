@@ -254,6 +254,12 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
       { fill: 0.92, cells: [{ text: 'CONCEPTO', bold: true }, { text: 'IMPORTE', align: 'center', bold: true }] },
       ...expenseRows(day.expenses, day.expenseTotal).map((row, index, all) => (index === all.length - 1 ? { ...row, fill: 0.9 } : row)),
     ])
+    left = gastosBottom - 12
+    left = paintGrid(draw, leftX, left, [leftW], [{ fill: 0.84, cells: [{ text: 'CUENTAS DE DEPÓSITO', align: 'center', bold: true }] }])
+    const accountBottom = paintGrid(draw, leftX, left, [118, leftW - 118], [
+      { fill: 0.92, cells: [{ text: 'CUENTA', bold: true }, { text: 'NÚMERO', align: 'center', bold: true }] },
+      ...day.accounts.map((row) => ({ cells: [{ text: row.name }, { text: row.number }] })),
+    ])
 
     const billAmount = (value: number) => (value ? value.toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '')
     const billW = [58, 22, 48, 58, 22, 48]
@@ -314,7 +320,7 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
       if (!shown.trim()) return
       text(draw, shown, center - measure(shown, size) / 2, y, size, bold, color)
     }
-    const signBase = Math.min(gastosBottom, summaryBottom) - 28
+    const signBase = Math.min(accountBottom, summaryBottom) - 28
     sign(day.entrega, 150, signBase, 9, true, '17191D')
     sign('ENTREGA', 150, signBase - 14, 8, false, '5C6168')
     sign(day.recibe, 450, signBase, 9, true, '17191D')

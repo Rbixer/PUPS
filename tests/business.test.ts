@@ -459,7 +459,16 @@ describe('corte de caja', () => {
     const sheets = closeDaySheets(
       { ...closed, count: { bills: { '100': 2 }, coins: { '0.5': 4 } }, closedLabel: 'Cerrado' },
       movements,
-      { number: 2, responsable: 'Isabella Dominguez', recibe: 'Monica Martinez' },
+      {
+        number: 2,
+        responsable: 'Isabella Dominguez',
+        recibe: 'Monica Martinez',
+        accounts: [
+          { id: 'servicios', name: 'Servicios', bank: 'Industrial', number: '1234567890', use: 'servicios', active: true },
+          { id: 'ventas', name: 'Ventas', bank: 'Banrural', number: '0987654321', use: 'ventas', active: true },
+          { id: 'vieja', name: 'Vieja', bank: 'G&T', number: '555', use: 'ambas', active: false },
+        ],
+      },
     )
     expect(sheets.map((item) => item.date)).toEqual(['2026-01-06', '2026-01-07'])
     expect(sheets[0]).toMatchObject({
@@ -476,12 +485,19 @@ describe('corte de caja', () => {
     expect(sheets[1].payments.find((row) => row.label === 'CHEQUES')).toMatchObject({ amount: 10 })
     expect(sheets[1].bills.find((row) => row.label === 'Q 100.00')).toMatchObject({ qty: 2, amount: 200 })
     expect(sheets[1].coins.find((row) => row.label === 'Q 0.50')).toMatchObject({ qty: 4, amount: 2 })
+    expect(sheets[0].accounts).toEqual([
+      { name: 'Servicios · Industrial', number: '1234567890' },
+      { name: 'Ventas · Banrural', number: '0987654321' },
+    ])
     const file = new TextDecoder('latin1').decode(cashClosePdf({ title: 'Corte de caja', days: sheets }))
     const hex = (value: string) => [...value].map((char) => char.charCodeAt(0).toString(16).padStart(2, '0')).join('')
     expect(file.startsWith('%PDF-1.4')).toBe(true)
     expect(file).toContain('/Count 2')
     expect(file).toContain(hex('TOTAL A ENTREGAR'))
     expect(file).toContain(hex('GASTOS DEL'))
+    expect(file).toContain(hex('CUENTAS DE DEPÓSITO'))
+    expect(file).toContain(hex('1234567890'))
+    expect(file).toContain(hex('0987654321'))
     expect(file).toContain(hex('Shampoo de uso'))
     expect(file).toContain(hex('Isabella Dominguez'))
     expect(file).toContain(hex(longDate('2026-01-06')))
