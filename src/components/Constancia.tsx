@@ -9,7 +9,7 @@ import { useStore } from '../store'
 import { BEHAVIOR_AREAS, EGRESO_GROUPS, EGRESO_ITEMS, GROOMING_PACKAGES, INGRESO_ITEMS, packageLabel, PHOTO_SLOTS, readReport } from '../grooming'
 import { shrinkImage } from '../image'
 import type { Appointment, BehaviorArea, CheckItem, GroomingPackage, GroomingReport, Mark } from '../types'
-import { applyPlan, premiumGaps, priceFor, type PlanId } from '../visit'
+import { applyPlan, priceFor, type PlanId } from '../visit'
 
 type Draft = {
   clientName: string
@@ -85,13 +85,13 @@ export function Constancia({
   const [fileNote, setFileNote] = useState('')
   const report = draft.report
   const suggested = priceFor(report.plan, appointment.size)
-  const missingPremium = report.plan === 'premium' ? premiumGaps(report) : []
+  const photoCount = report.photos.filter((item) => Boolean(item?.trim())).length
+  const cancelNote = appointment.status === 'cancelada' ? appointment.cancelReason?.trim() ?? '' : ''
 
   useEffect(() => {
     if (intent !== 'print') return
-    const gaps = report.plan === 'premium' ? premiumGaps(report) : []
-    if (gaps.length) {
-      setPrintError(`Premium no se imprime todavía. Falta: ${gaps.join(', ')}.`)
+    if (!report.photos.some((item) => item?.trim())) {
+      setPrintError('Para imprimir o enviar la constancia hace falta al menos una foto.')
       return
     }
     const frame = window.requestAnimationFrame(() => {
@@ -202,16 +202,15 @@ export function Constancia({
     return problem ? false : ackToken
   }
 
-  function blockedPremium() {
-    const gaps = report.plan === 'premium' ? premiumGaps(report) : []
-    if (!gaps.length) return false
-    setPrintError(`Premium no se imprime todavía. Falta: ${gaps.join(', ')}.`)
+  function needsPhoto() {
+    if (photoCount > 0) return false
+    setPrintError('Para imprimir o enviar la constancia hace falta al menos una foto.')
     setFileNote('')
     return true
   }
 
   function printSheet() {
-    if (blockedPremium()) return
+    if (needsPhoto()) return
     setPrintError('')
     setFileNote('')
     if (!save()) return
@@ -221,7 +220,7 @@ export function Constancia({
   }
 
   async function downloadSheet() {
-    if (blockedPremium()) return
+    if (needsPhoto()) return
     setPrintError('')
     setFileNote('')
     const token = save()
@@ -249,6 +248,7 @@ export function Constancia({
         return [[mark, area.label, current.note?.trim()].filter(Boolean).join(' · ')]
       }),
       recommendations: report.recommendations,
+      cancelReason: cancelNote,
       photos,
       conformeUrl: `${window.location.origin}/conforme/${token}`,
       ackedLabel: report.ackedAt ? `El cliente marcó Conforme el ${longDate(report.ackedAt.slice(0, 10))}.` : '',
@@ -344,7 +344,7 @@ export function Constancia({
           </header>
           <p className="hint">
             {report.plan === 'premium'
-              ? 'Premium incluye baño, cepillado, uñas, oídos y deslanado. Dientes y glándulas salen en la constancia solo si se marcan. La impresión pide foto de antes y de después.'
+              ? 'Premium incluye baño, cepillado, uñas, oídos y deslanado. Dientes y glándulas salen en la constancia solo si se marcan. Se imprime y se envía con las fotos que haya; basta una.'
               : 'Grooming incluye baño, cepillado, uñas y oídos.'}{' '}
             {suggested != null
               ? `Tarifa de ${appointment.size}: ${money(suggested)}.`
@@ -572,6 +572,11 @@ export function Constancia({
               onChange={(event) => patchReport({ recommendations: event.target.value })}
               placeholder="Lo que notamos y qué debe cuidar en casa"
             />
+            {cancelNote ? (
+              <p className="hint">
+                <strong>Motivo de la cancelación:</strong> {cancelNote}
+              </p>
+            ) : null}
           </section>
 
           {saved ? <p className="banner">Constancia guardada. Ya se puede ver en Constancias.</p> : null}
@@ -587,7 +592,7 @@ export function Constancia({
             </p>
           ) : null}
           {printError ? <p className="banner error">{printError}</p> : null}
-          {missingPremium.length ? <p className="hint">Para imprimir Premium falta: {missingPremium.join(', ')}.</p> : null}
+          {photoCount === 0 ? <p className="hint">Para imprimir o enviar basta una foto.</p> : null}
           <div className="overlay-actions">
             <button type="submit" className="btn btn-ghost">
               Guardar
@@ -650,6 +655,12 @@ export function Constancia({
               <div className="sheet-reco">
                 <h3>Observaciones o recomendaciones</h3>
                 <p className="sheet-note">{report.recommendations.trim()}</p>
+              </div>
+            ) : null}
+            {cancelNote ? (
+              <div className="sheet-reco">
+                <h3>Motivo de la cancelación</h3>
+                <p className="sheet-note">{cancelNote}</p>
               </div>
             ) : null}
           </div>

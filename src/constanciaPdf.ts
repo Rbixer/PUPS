@@ -20,6 +20,8 @@ export type ConstanciaPdfInput = {
   egreso: string[]
   behavior: string[]
   recommendations: string
+  /** Motivo si la visita se canceló. Va debajo de las observaciones. */
+  cancelReason?: string
   photos: { label: string; jpeg: Uint8Array }[]
   conformeUrl: string
   ackedLabel: string
@@ -77,6 +79,11 @@ export function constanciaPdf(input: ConstanciaPdfInput) {
   if (input.recommendations.trim()) {
     write('Observaciones o recomendaciones', 8, true, '5C6168')
     write(input.recommendations.trim(), 11, false, '17191D')
+    gap(8)
+  }
+  if (input.cancelReason?.trim()) {
+    write('Motivo de la cancelación', 8, true, '5C6168')
+    write(input.cancelReason.trim(), 11, false, '17191D')
     gap(8)
   }
 

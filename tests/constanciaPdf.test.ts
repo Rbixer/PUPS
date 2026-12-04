@@ -25,6 +25,7 @@ describe('pdf de la constancia', () => {
       egreso: ['Sí · Baño'],
       behavior: ['Sin dificultad · Baño'],
       recommendations: 'Cepillar en casa',
+      cancelReason: 'El perrito no se dejó',
       photos: [{ label: 'Antes', jpeg: JPEG }],
       conformeUrl: 'https://44-204-98-229.sslip.io/conforme/abc',
       ackedLabel: '',
@@ -34,6 +35,7 @@ describe('pdf de la constancia', () => {
     expect(file.endsWith('%%EOF')).toBe(true)
     expect(file).toContain('436f6e7374616e636961')
     expect(file).toContain('4e756265')
+    expect(file).toContain('4d6f7469766f206465206c612063616e63656c616369')
     expect(file).toContain('/Filter /DCTDecode')
     expect(file).toContain('/Count 1')
   })
