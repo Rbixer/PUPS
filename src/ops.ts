@@ -901,7 +901,7 @@ function orderLines(state: AppState, rawLines: SupplierOrderInput['lines']): Op<
     })
   }
   if (lines.length === 0) return fail('Agrega al menos un producto al pedido.')
-  return { ok: true, value: lines }
+  return { ok: true, value: lines, patch: {} }
 }
 
 /** Lista para el proveedor, sin precios y sin tocar existencia. El ingreso al inventario ocurre al recibirla. */
