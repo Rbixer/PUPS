@@ -871,21 +871,19 @@ export function recordPurchase(state: AppState, input: PurchaseInput): Op<Purcha
 }
 
 export type SupplierOrderInput = {
+  /** Si viene, se corrige ese pedido. Tiene que estar en borrador o por llegar. */
+  id?: string
   date: string
   supplierId?: string
   notes: string
   lines: { productId?: string; description: string; qty: number }[]
 }
 
-/** Lista para el proveedor, sin precios y sin tocar existencia. El ingreso al inventario ocurre al recibirla. */
-export function placeSupplierOrder(state: AppState, input: SupplierOrderInput): Op<Purchase> {
-  const supplier = (state.suppliers ?? []).find((item) => item.id === input.supplierId)
-  if (!supplier) return fail('Elige el proveedor.')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return fail('La fecha no es válida.')
+function orderLines(state: AppState, rawLines: SupplierOrderInput['lines']): Op<PurchaseLine[]> {
   const products = shelfOf(state.products)
   const lines: PurchaseLine[] = []
   const seen = new Set<string>()
-  for (const raw of input.lines) {
+  for (const raw of rawLines) {
     if (!Number.isInteger(raw.qty)) return fail('La cantidad tiene que ser un número entero.')
     if (raw.qty <= 0) continue
     const named = raw.productId ? products.find((item) => item.id === raw.productId) : matchProduct(products, { name: raw.description })
@@ -903,6 +901,40 @@ export function placeSupplierOrder(state: AppState, input: SupplierOrderInput): 
     })
   }
   if (lines.length === 0) return fail('Agrega al menos un producto al pedido.')
+  return { ok: true, value: lines }
+}
+
+/** Lista para el proveedor, sin precios y sin tocar existencia. El ingreso al inventario ocurre al recibirla. */
+export function placeSupplierOrder(state: AppState, input: SupplierOrderInput): Op<Purchase> {
+  const supplier = (state.suppliers ?? []).find((item) => item.id === input.supplierId)
+  if (!supplier) return fail('Elige el proveedor.')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return fail('La fecha no es válida.')
+  const built = orderLines(state, input.lines)
+  if (!built.ok) return built
+  const lines = built.value
+  if (input.id) {
+    const current = (state.purchases ?? []).find((item) => item.id === input.id)
+    if (!current) return fail('Ese pedido ya no está.')
+    if (current.stage === 'recibida') return fail('La mercadería ya entró al inventario. Ese pedido ya no se puede corregir.')
+    if (current.stage !== 'borrador' && current.stage !== 'pedida') return fail('Una compra con factura no vuelve a borrador.')
+    const purchase: Purchase = {
+      ...current,
+      date: input.date,
+      supplierId: supplier.id,
+      supplierName: supplier.name,
+      notes: input.notes.trim(),
+      lines,
+      total: 0,
+      invoice: '',
+      withTax: false,
+      stage: 'pedida',
+    }
+    return {
+      ok: true,
+      value: purchase,
+      patch: { purchases: (state.purchases ?? []).map((item) => (item.id === purchase.id ? purchase : item)) },
+    }
+  }
   const purchase: Purchase = {
     id: newId(),
     number: nextSerial(state.purchases ?? [], 'COM', state.counters?.COM),
@@ -918,6 +950,21 @@ export function placeSupplierOrder(state: AppState, input: SupplierOrderInput): 
     stage: 'pedida',
   }
   return { ok: true, value: purchase, patch: { purchases: [purchase, ...(state.purchases ?? [])] } }
+}
+
+/** El pedido confirmado vuelve a borrador mientras la mercadería no haya llegado. No toca existencia ni caja. */
+export function reopenSupplierOrder(state: AppState, purchaseId: string): Op<Purchase> {
+  const purchase = (state.purchases ?? []).find((item) => item.id === purchaseId)
+  if (!purchase) return fail('Ese pedido ya no está.')
+  if (purchase.stage === 'borrador') return { ok: true, value: purchase, patch: {} }
+  if (purchase.stage === 'recibida') return fail('La mercadería ya entró al inventario. Ese pedido ya no se puede corregir.')
+  if (purchase.stage !== 'pedida') return fail('Una compra con factura no vuelve a borrador.')
+  const next: Purchase = { ...purchase, stage: 'borrador' }
+  return {
+    ok: true,
+    value: next,
+    patch: { purchases: (state.purchases ?? []).map((item) => (item.id === next.id ? next : item)) },
+  }
 }
 
 export type ReceiveChoice = { index: number; use: ProductUse; category?: string }
@@ -1502,6 +1549,29 @@ export function closeCash(
   }
 }
 
+function purchaseLocked(item: Purchase) {
+  return JSON.stringify({
+    number: item.number,
+    date: item.date,
+    supplierId: item.supplierId ?? '',
+    supplierName: item.supplierName,
+    invoice: item.invoice,
+    total: round2(item.total),
+    terms: item.terms,
+    method: item.method ?? '',
+    stage: item.stage ?? '',
+    receivedOn: item.receivedOn ?? '',
+    payableId: item.payableId ?? '',
+    lines: item.lines.map((line) => ({
+      productId: line.productId ?? '',
+      description: line.description,
+      qty: line.qty,
+      cost: round2(line.cost),
+      use: line.use ?? '',
+    })),
+  })
+}
+
 function closeCore(close: CashClose) {
   return JSON.stringify({
     date: close.date,
@@ -1572,6 +1642,21 @@ export function auditIncoming(
       continue
     }
     if (closeCore(prev) !== closeCore(next)) return 'Un corte ya cerrado no se puede modificar.'
+  }
+  for (const prev of before.purchases ?? []) {
+    const next = (after.purchases ?? []).find((item) => item.id === prev.id)
+    if (!next) return 'Una compra registrada no se puede borrar.'
+    if (prev.stage === 'borrador' || prev.stage === 'pedida') {
+      if (next.number !== prev.number) return 'El número del pedido no se puede cambiar.'
+      if (next.stage !== 'borrador' && next.stage !== 'pedida' && next.stage !== 'recibida') return 'Ese pedido ya no se puede corregir.'
+      if (next.stage !== 'recibida' && (round2(next.total) !== 0 || (next.invoice ?? '').trim() !== '')) return 'El pedido no lleva precios ni factura.'
+      continue
+    }
+    if (purchaseLocked(prev) !== purchaseLocked(next)) {
+      return prev.stage === 'recibida'
+        ? 'La mercadería ya entró al inventario. Ese pedido ya no se puede corregir.'
+        : 'Una compra con factura no se puede modificar.'
+    }
   }
 
   const knownSales = new Set((before.sales ?? []).map((item) => item.id))

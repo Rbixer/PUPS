@@ -257,6 +257,61 @@ describe('compras y cuentas por pagar', () => {
     expect(file).not.toContain(hex('Q45'))
   })
 
+  it('un pedido confirmado vuelve a borrador y se corrige sin tocar inventario', () => {
+    const seed = withSupplier(createSeed()).state
+    const supplierId = seed.suppliers![0].id
+    const placed = apply(
+      seed,
+      ops.placeSupplierOrder(seed, {
+        date: isoDate(),
+        supplierId,
+        notes: '',
+        lines: [{ productId: 'collar', description: '', qty: 4 }],
+      }),
+    )
+    const opened = apply(placed.state, ops.reopenSupplierOrder(placed.state, placed.value.id))
+    expect(opened.value.stage).toBe('borrador')
+    expect(opened.value.number).toBe(placed.value.number)
+    expect(stockOf(opened.state, 'collar')).toBe(18)
+    expect(ops.receiveSupplierOrder(opened.state, opened.value.id, [{ index: 0, use: 'venta' }]).ok).toBe(false)
+
+    const saved = apply(
+      opened.state,
+      ops.placeSupplierOrder(opened.state, {
+        id: opened.value.id,
+        date: isoDate(),
+        supplierId,
+        notes: 'faltaba uno',
+        lines: [{ productId: 'collar', description: '', qty: 2 }],
+      }),
+    )
+    expect(saved.value.stage).toBe('pedida')
+    expect(saved.value.number).toBe(placed.value.number)
+    expect(saved.value.lines.map((line) => line.qty)).toEqual([2])
+    expect(saved.state.purchases?.filter((item) => item.number === placed.value.number)).toHaveLength(1)
+    expect(stockOf(saved.state, 'collar')).toBe(18)
+    expect(ops.auditIncoming({ id: 'admin', name: 'Admin' }, opened.state, saved.state)).toBeNull()
+
+    const received = apply(saved.state, ops.receiveSupplierOrder(saved.state, saved.value.id, [{ index: 0, use: 'venta' }]))
+    expect(ops.reopenSupplierOrder(received.state, saved.value.id).ok).toBe(false)
+    expect(ops.auditIncoming({ id: 'admin', name: 'Admin' }, received.state, { ...received.state, purchases: received.state.purchases!.map((item) => item.id === saved.value.id ? { ...item, stage: 'borrador' as const } : item) })).toContain('inventario')
+
+    const billed = apply(
+      seed,
+      ops.recordPurchase(seed, {
+        date: isoDate(),
+        supplierId,
+        invoice: 'F-1',
+        withTax: false,
+        lines: [{ productId: 'collar', description: 'Collar', qty: 1, cost: 10 }],
+        terms: 'contado',
+        method: 'Efectivo',
+        notes: '',
+      }),
+    )
+    expect(ops.reopenSupplierOrder(billed.state, billed.value.id).ok).toBe(false)
+  })
+
   it('al crédito crea la factura por pagar y los abonos bajan el saldo', () => {
     const seed = withSupplier(createSeed()).state
     const supplierId = seed.suppliers![0].id

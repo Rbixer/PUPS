@@ -43,14 +43,18 @@ const blankSupplier = (): Supplier => ({ id: '', name: '', nit: '', phone: '', e
 type PurchaseTab = 'pedido' | 'llegada' | 'nueva' | 'historial' | 'proveedores'
 
 export function Compras() {
-  const { state } = useStore()
+  const { state, reopenSupplierOrder } = useStore()
   const [tab, setTab] = useState<PurchaseTab>(() => ((state.suppliers ?? []).length ? 'pedido' : 'proveedores'))
   const [banner, setBanner] = useState('')
+  const [problem, setProblem] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
   const month = isoDate().slice(0, 7)
   const purchases = state.purchases ?? []
   const invoices = purchases.filter((item) => !item.stage)
   const thisMonth = invoices.filter((item) => item.date.startsWith(month))
   const pending = purchases.filter((item) => item.stage === 'pedida')
+  const drafts = purchases.filter((item) => item.stage === 'borrador')
+  const editing = drafts.find((item) => item.id === editingId) ?? null
   const credit = (state.payables ?? []).filter((item) => item.purchaseId).reduce((sum, item) => sum + payableBalance(item), 0)
   const split = purchaseSplit(thisMonth, state.products)
   return (
@@ -60,7 +64,7 @@ export function Compras() {
           <p className="eyebrow"><Link className="accounting-back" to="/admin/contabilidad">Contabilidad</Link></p>
           <h1>Compras</h1>
           <p className="lede">
-            El pedido se descarga en PDF sin precios para dárselo al proveedor. Cuando la mercadería llega, eliges si cada producto es consumible o de la tienda en línea y entra al inventario y al kárdex.
+            El pedido se descarga en PDF sin precios para dárselo al proveedor. Si ya se confirmó y la mercadería no ha llegado, Corregir lo devuelve a borrador. Cuando llega, eliges si cada producto es consumible o de la tienda en línea y entra al inventario.
           </p>
         </div>
       </header>
@@ -85,17 +89,41 @@ export function Compras() {
           { id: 'proveedores', label: 'Proveedores', count: (state.suppliers ?? []).length },
         ]}
       />
-      <Flash notice={banner} />
+      <Flash notice={banner} error={problem} />
       {tab === 'pedido' ? (
         <SupplierOrder
+          key={editing?.id ?? 'nuevo'}
+          order={editing}
+          drafts={editing ? [] : drafts}
+          onEdit={setEditingId}
           onNeedSupplier={() => setTab('proveedores')}
+          onCancel={() => setEditingId(null)}
           onPlaced={(message) => {
+            setProblem('')
             setBanner(message)
+            setEditingId(null)
             setTab('llegada')
           }}
         />
       ) : tab === 'llegada' ? (
-        <Arrivals onReceived={setBanner} />
+        <Arrivals
+          onReceived={(message) => {
+            setProblem('')
+            setBanner(message)
+          }}
+          onCorrect={(purchase) => {
+            const result = reopenSupplierOrder(purchase.id)
+            if (!result.ok) {
+              setBanner('')
+              setProblem(result.error)
+              return
+            }
+            setProblem('')
+            setEditingId(purchase.id)
+            setTab('pedido')
+            setBanner(`${purchase.number} volvió a borrador. Corrige las líneas y confírmalo otra vez. La existencia no cambia.`)
+          }}
+        />
       ) : tab === 'nueva' ? (
         <NewPurchase onNeedSupplier={() => setTab('proveedores')} />
       ) : tab === 'historial' ? (
@@ -123,14 +151,38 @@ type OrderLine = { fresh: boolean; productId: string; description: string; qty: 
 
 const blankOrder = (): OrderLine => ({ fresh: false, productId: '', description: '', qty: '1' })
 
-function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => void; onPlaced: (message: string) => void }) {
+function linesOf(order?: Purchase | null): OrderLine[] {
+  if (!order) return [blankOrder()]
+  return order.lines.map((line) => ({
+    fresh: !line.productId,
+    productId: line.productId ?? '',
+    description: line.productId ? '' : line.description,
+    qty: String(line.qty),
+  }))
+}
+
+function SupplierOrder({
+  order,
+  drafts,
+  onEdit,
+  onNeedSupplier,
+  onCancel,
+  onPlaced,
+}: {
+  order: Purchase | null
+  drafts: Purchase[]
+  onEdit: (id: string) => void
+  onNeedSupplier: () => void
+  onCancel: () => void
+  onPlaced: (message: string) => void
+}) {
   const { state, placeSupplierOrder } = useStore()
   const suppliers = state.suppliers ?? []
   const products = shelfOf(state.products)
-  const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '')
-  const [date, setDate] = useState(isoDate())
-  const [notes, setNotes] = useState('')
-  const [lines, setLines] = useState<OrderLine[]>([blankOrder()])
+  const [supplierId, setSupplierId] = useState(order?.supplierId || suppliers[0]?.id || '')
+  const [date, setDate] = useState(order?.date || isoDate())
+  const [notes, setNotes] = useState(order?.notes ?? '')
+  const [lines, setLines] = useState<OrderLine[]>(() => linesOf(order))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -153,6 +205,7 @@ function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => voi
     setBusy(true)
     setError('')
     const result = placeSupplierOrder({
+      id: order?.id,
       date,
       supplierId,
       notes,
@@ -169,14 +222,18 @@ function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => voi
       setBusy(false)
       return
     }
-    setLines([blankOrder()])
-    setNotes('')
-    let message = `${result.value.number} quedó registrado. No se pudo armar el PDF; puedes bajarlo en Por llegar.`
+    if (!order) {
+      setLines([blankOrder()])
+      setNotes('')
+    }
+    let message = order
+      ? `${result.value.number} quedó corregido y otra vez por llegar.`
+      : `${result.value.number} quedó registrado. No se pudo armar el PDF; puedes bajarlo en Por llegar.`
     try {
       const saved = await downloadSupplierPdf(state, result.value)
       message = saved === 'cancel'
-        ? `${result.value.number} quedó registrado. El PDF no se guardó; puedes bajarlo en Por llegar.`
-        : `${result.value.number} quedó registrado. Se descargó el pedido sin precios para el proveedor.`
+        ? `${result.value.number} quedó ${order ? 'corregido' : 'registrado'}. El PDF no se guardó; puedes bajarlo en Por llegar.`
+        : `${result.value.number} quedó ${order ? 'corregido' : 'registrado'}. Se descargó el pedido sin precios para el proveedor.`
     } catch {
       message = `${result.value.number} quedó registrado. No se pudo armar el PDF; puedes bajarlo en Por llegar.`
     }
@@ -192,8 +249,33 @@ function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => voi
         void submit()
       }}
     >
-      <h2>Pedido al proveedor</h2>
-      <p className="hint">La lista no lleva precios. La existencia no cambia hasta que la mercadería llega a la tienda.</p>
+      {drafts.length ? (
+        <div className="biz-stack">
+          {drafts.map((item) => (
+            <article key={item.id} className="ledger">
+              <header className="module-bar">
+                <div>
+                  <h2>
+                    {item.number} · {item.supplierName}
+                  </h2>
+                  <p className="hint">
+                    Borrador · {longDate(item.date)} · {item.lines.map((line) => `${line.qty}× ${line.description}`).join(', ')}
+                  </p>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onEdit(item.id)}>
+                  Seguir corrigiendo
+                </button>
+              </header>
+            </article>
+          ))}
+        </div>
+      ) : null}
+      <h2>{order ? `Corregir ${order.number}` : 'Pedido al proveedor'}</h2>
+      <p className="hint">
+        {order
+          ? 'Este pedido está en borrador. Al confirmarlo vuelve a Por llegar con el mismo número. La existencia no cambia.'
+          : 'La lista no lleva precios. La existencia no cambia hasta que la mercadería llega a la tienda.'}
+      </p>
       <div className="form-pair">
         <Field label="Proveedor">
           <select value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
@@ -260,8 +342,13 @@ function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => voi
         <input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Opcional. No sale en el PDF." />
       </Field>
       <div className="biz-row" style={{ justifyContent: 'flex-end' }}>
+        {order ? (
+          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+            Dejar en borrador
+          </button>
+        ) : null}
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Generando PDF…' : 'Registrar pedido'}
+          {busy ? 'Generando PDF…' : order ? 'Confirmar corrección' : 'Registrar pedido'}
         </button>
       </div>
       <Flash error={error} />
@@ -269,20 +356,28 @@ function SupplierOrder({ onNeedSupplier, onPlaced }: { onNeedSupplier: () => voi
   )
 }
 
-function Arrivals({ onReceived }: { onReceived: (message: string) => void }) {
+function Arrivals({ onReceived, onCorrect }: { onReceived: (message: string) => void; onCorrect: (purchase: Purchase) => void }) {
   const { state } = useStore()
   const pending = (state.purchases ?? []).filter((item) => item.stage === 'pedida')
-  if (pending.length === 0) return <p className="empty">No hay pedidos esperando mercadería.</p>
+  if (pending.length === 0) return <p className="empty">No hay pedidos esperando mercadería. Un borrador se sigue corrigiendo en Pedido.</p>
   return (
     <div className="biz-stack">
       {pending.map((item) => (
-        <ArrivalCard key={item.id} purchase={item} onReceived={onReceived} />
+        <ArrivalCard key={item.id} purchase={item} onReceived={onReceived} onCorrect={onCorrect} />
       ))}
     </div>
   )
 }
 
-function ArrivalCard({ purchase, onReceived }: { purchase: Purchase; onReceived: (message: string) => void }) {
+function ArrivalCard({
+  purchase,
+  onReceived,
+  onCorrect,
+}: {
+  purchase: Purchase
+  onReceived: (message: string) => void
+  onCorrect: (purchase: Purchase) => void
+}) {
   const { state, receiveSupplierOrder } = useStore()
   const products = shelfOf(state.products)
   const categories = categoryNames(state.settings)
@@ -311,6 +406,9 @@ function ArrivalCard({ purchase, onReceived }: { purchase: Purchase; onReceived:
           }}
         >
           PDF sin precios
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCorrect(purchase)}>
+          Corregir
         </button>
       </header>
       <div className="table-wrap">
@@ -680,7 +778,9 @@ function History() {
                   <td className="num">{item.stage ? 'Sin precios' : money(item.total)}</td>
                   <td>
                     <div className="pay-pair">
-                      {item.stage === 'pedida' ? (
+                      {item.stage === 'borrador' ? (
+                        <Tag tone="warn">Borrador</Tag>
+                      ) : item.stage === 'pedida' ? (
                         <Tag tone="warn">Por llegar</Tag>
                       ) : item.stage === 'recibida' ? (
                         <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>

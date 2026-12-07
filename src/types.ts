@@ -349,8 +349,8 @@ export type Purchase = {
   payableId?: string
   document?: string
   notes: string
-  /** Pedido al proveedor: `pedida` todavía no entra al inventario. Las compras con factura no llevan etapa. */
-  stage?: 'pedida' | 'recibida'
+  /** Pedido al proveedor. `borrador` se puede corregir; `pedida` espera la mercadería; `recibida` ya entró al inventario. Las compras con factura no llevan etapa. */
+  stage?: 'borrador' | 'pedida' | 'recibida'
   /** Día en que la mercadería entró al inventario. */
   receivedOn?: string
 }
