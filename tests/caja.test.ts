@@ -165,6 +165,18 @@ describe('reporte por método de pago', () => {
     expect(summary.byMethod.Tarjeta).toBe(630)
     expect(summary.byMethod.Transferencia).toBe(300)
     expect(ops.cashOnHand(state, DAY)).toBe(300)
+    const refilled: AppState = {
+      ...state,
+      movements: [
+        ...state.movements,
+        cash(DAY, 300, { type: 'egreso', method: 'Transferencia', category: ops.PETTY_REFILL, concept: 'Reposición de caja chica' }),
+      ],
+    }
+    const wire = ops.methodBreakdown(refilled.movements).find((row) => row.method === 'Transferencia')
+    expect(wire).toMatchObject({ servicios: 300, egresos: 0, neto: 300 })
+    expect(ops.cashSummary(refilled.movements, DAY, 570).byMethod.Transferencia).toBe(300)
+    expect(ops.cashSummary(refilled.movements, DAY, 570).expected).toBe(670)
+    expect(ops.pettyBalance(refilled.movements)).toBe(300)
     const over = ops.recordDeposit(state, { date: DAY, amount: 301, bank: 'BI', reference: '9', note: '' })
     expect(over.ok).toBe(false)
     if (!over.ok) expect(over.error).toMatch(/efectivo/)

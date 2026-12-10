@@ -7,12 +7,14 @@ import { shrinkImage } from '../image'
 import {
   accountsFor,
   BILLS,
+  canonicalMethod,
   cashOnHand,
   cashPeriod,
   cashSplit,
   cashSummary,
   COINS,
   countTotals,
+  isBankRefill,
   methodBreakdown,
   round2,
   sinceDeposit,
@@ -99,6 +101,12 @@ export function CorteCaja() {
   const cashParts = partsOf('Efectivo')
   const cardParts = partsOf('Tarjeta')
   const wireParts = partsOf('Transferencia')
+  const refillOf = (method: string) =>
+    round2(
+      summary.movements
+        .filter((item) => isBankRefill(item) && canonicalMethod(item.method) === method)
+        .reduce((sum, item) => sum + item.amount, 0),
+    )
   const suggested: Record<DepositKind, number> = {
     servicios: cashParts.servicios,
     ventas: cashParts.ventas,
@@ -246,8 +254,8 @@ export function CorteCaja() {
         items={[
           { label: 'Cobrado en el corte', value: money(summary.income), detail: `${count(charges, 'cobro', 'cobros')} · ${range(summary.from, summary.date)}`, tone: 'ok' },
           { label: 'Efectivo cobrado', value: money(rowOf('Efectivo')?.neto ?? 0), detail: 'Entradas menos salidas en efectivo' },
-          { label: 'Tarjeta', value: money(rowOf('Tarjeta')?.neto ?? 0), detail: 'Va al banco, no a la caja' },
-          { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: 'Va al banco, no a la caja' },
+          { label: 'Tarjeta', value: money(rowOf('Tarjeta')?.neto ?? 0), detail: refillOf('Tarjeta') ? `${money(refillOf('Tarjeta'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
+          { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: refillOf('Transferencia') ? `${money(refillOf('Transferencia'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
           {
             label: 'Efectivo esperado',
             value: money(closed ? closed.expected : summary.expected),
@@ -293,7 +301,13 @@ export function CorteCaja() {
                       <span>Ventas</span>
                       <b className="num">{money(row?.ventas ?? 0)}</b>
                     </p>
-                    <small>{note}</small>
+                    {refillOf(method) ? (
+                      <p>
+                        <span>A caja chica</span>
+                        <b className="num">{money(refillOf(method))}</b>
+                      </p>
+                    ) : null}
+                    <small>{refillOf(method) ? 'Salió del banco a la caja chica. No resta lo que pagaron los clientes.' : note}</small>
                   </article>
                 )
               })}

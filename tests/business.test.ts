@@ -503,6 +503,7 @@ describe('corte de caja', () => {
       cash('2026-01-06', 50, { folio: 2 }),
       cash('2026-01-06', 40, { folio: 3, method: 'Tarjeta' }),
       cash('2026-01-06', 15, { type: 'egreso', concept: 'Shampoo de uso', category: 'Compras', method: 'Efectivo' }),
+      cash('2026-01-06', 300, { type: 'egreso', method: 'Transferencia', category: 'Reposición de caja chica', concept: 'Reposición de caja chica' }),
       cash('2026-01-07', 30, { folio: 4 }),
       cash('2026-01-07', 25, { saleId: 's1', method: 'Efectivo' }),
       cash('2026-01-07', 10, { folio: 5, method: 'Cheque' }),
@@ -535,6 +536,8 @@ describe('corte de caja', () => {
       float: 200,
     })
     expect(sheets[0].payments.find((row) => row.label === 'TARJETAS')).toMatchObject({ qty: 1, amount: 40 })
+    expect(sheets[0].payments.find((row) => row.label === 'TRANSFERENCIAS / DEPÓSITOS')).toMatchObject({ qty: 0, amount: 0 })
+    expect(sheets[0].expenses.map((row) => row.concept)).toEqual(['Shampoo de uso'])
     expect(sheets[0].bills.every((row) => row.qty === 0)).toBe(true)
     expect(sheets[1]).toMatchObject({ ventaTotal: 65, nonCash: 10, productos: 25, entregar: 55, float: 235 })
     expect(sheets[1].payments.find((row) => row.label === 'CHEQUES')).toMatchObject({ amount: 10 })

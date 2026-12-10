@@ -1304,6 +1304,11 @@ export function canonicalMethod(method: string) {
   return method.trim() || 'Sin medio'
 }
 
+/** Reposición que sale del banco, no de la gaveta. No es un cobro ni un gasto del corte. */
+export function isBankRefill(item: Pick<Movement, 'type' | 'category' | 'method'>) {
+  return item.type === 'egreso' && item.category === PETTY_REFILL && canonicalMethod(item.method) !== 'Efectivo'
+}
+
 /** Cobros de venta o de servicio, separados por factura. Las devoluciones restan; aportes y préstamos no entran. */
 export function cashSplit(movements: Movement[], only?: string): CashSplit {
   const split: CashSplit = { facturado: { ventas: 0, servicios: 0 }, sinFactura: { ventas: 0, servicios: 0 } }
@@ -1330,7 +1335,7 @@ export function methodBreakdown(movements: Movement[]): MethodRow[] {
   for (const method of ['Efectivo', 'Tarjeta', 'Transferencia']) rows.set(method, { method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 })
   for (const item of movements) {
     const method = canonicalMethod(item.method)
-    if (method === 'Pedido' || item.method === PETTY_CASH) continue
+    if (method === 'Pedido' || item.method === PETTY_CASH || isBankRefill(item)) continue
     const row = rows.get(method) ?? { method, ventas: 0, servicios: 0, otros: 0, egresos: 0, neto: 0 }
     const refund = item.type === 'egreso' && Boolean(item.reverses && item.saleId)
     if (item.type === 'egreso' && !refund) row.egresos = round2(row.egresos + item.amount)
@@ -1394,7 +1399,7 @@ export function cashSummary(
       if (item.type === 'ingreso') pending += item.amount
       continue
     }
-    if (item.method === PETTY_CASH) continue
+    if (item.method === PETTY_CASH || isBankRefill(item)) continue
     const signed = item.type === 'ingreso' ? item.amount : -item.amount
     byMethod[method] = round2((byMethod[method] ?? 0) + signed)
     if (item.type === 'ingreso') income += item.amount

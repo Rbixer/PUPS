@@ -1,5 +1,5 @@
 import { longDate } from './format'
-import { canonicalMethod, dailyCash, round2 } from './ops'
+import { canonicalMethod, dailyCash, isBankRefill, round2 } from './ops'
 import type { BankAccount, CashClose, CashCount, Movement } from './types'
 
 export type FormRow = { label: string; qty: number; amount: number }
@@ -103,6 +103,7 @@ export function closeDaySheets(
     let venta = 0
     for (const item of day.movements) {
       const method = canonicalMethod(item.method)
+      if (isBankRefill(item)) continue
       if (method === 'Pedido' || item.method === 'Caja chica') {
         if (item.type === 'egreso' && item.method === 'Caja chica') expenses.push({ concept: item.concept || 'Caja chica', amount: item.amount })
         continue
