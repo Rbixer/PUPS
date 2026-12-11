@@ -177,7 +177,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         label: 'Control general',
         detail: 'Resumen anual de paquetes, ingresos y gastos.',
         route: '/admin/control',
-        actions: [{ id: 'control_editar', label: 'Editar cifras y meta', detail: 'Sobrescribir los valores automáticos de cada mes.' }],
+        actions: [{ id: 'control_editar', label: 'Editar la meta', detail: 'Cambia la meta mensual de paquetes. La tabla llega sola.' }],
       },
     ],
   },

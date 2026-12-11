@@ -1,14 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Metrics } from '../components/ui'
-import { CONTROL_COLUMNS, CONTROL_GOAL, columnValue, controlFilename, controlGroups, controlSheet, type ControlColumn, type ControlLine } from '../control'
-import { count, isoDate, money, parseAmount } from '../format'
+import { CONTROL_COLUMNS, CONTROL_GOAL, columnValue, controlFilename, controlGroups, controlSheet } from '../control'
+import { count, isoDate, money } from '../format'
 import { buildJournal, incomeStatement } from '../ledger'
 import { payableBalance, PETTY_REFILL, round2 } from '../ops'
 import { useStore } from '../store'
-import type { ControlField } from '../types'
 
 export function ControlGeneral() {
-  const { state, allows, setControl, updateSettings } = useStore()
+  const { state, allows, updateSettings } = useStore()
   const [year, setYear] = useState(() => new Date().getFullYear())
   const entries = useMemo(() => buildJournal(state), [state])
   const result = incomeStatement(entries, `${year}-01-01`, `${year}-12-31`)
@@ -24,7 +23,6 @@ export function ControlGeneral() {
   const goal = state.settings.controlGoal ?? CONTROL_GOAL
   const sheet = useMemo(() => controlSheet(year, state.controlRows ?? [], state, goal), [state, year, goal])
   const groups = controlGroups(CONTROL_COLUMNS)
-  const manualCount = sheet.months.reduce((total, line) => total + Object.keys(line.manual).length, 0)
 
   async function onExcel() {
     setBusy('excel')
@@ -111,9 +109,7 @@ export function ControlGeneral() {
         ]}
       />
       <p className="hint" style={{ margin: 0 }}>
-        Cada mes se llena solo con lo registrado en la app: cobros, ventas, gastos fijos, compras, planilla y constancias de grooming. Si escribes una cifra, queda fija y se marca
-        en azul; bórrala para volver al cálculo.
-        {manualCount > 0 && ` Este año hay ${count(manualCount, 'cifra escrita a mano', 'cifras escritas a mano')}.`}
+        Esta tabla no se edita. Cada mes llega solo de los cobros, las ventas, los gastos, las compras, la planilla y las constancias de grooming. La meta de paquetes sí se puede cambiar arriba.
       </p>
 
       <div className="control-scroll">
@@ -139,17 +135,11 @@ export function ControlGeneral() {
             {sheet.months.map((line) => (
               <tr key={line.label}>
                 <th className="month">{line.label}</th>
-                {CONTROL_COLUMNS.map((column) =>
-                  column.field ? (
-                    <td key={column.field} className={line.manual[column.field] ? 'is-manual' : undefined}>
-                      <Cell year={year} line={line} column={column} field={column.field} onSave={setControl} />
-                    </td>
-                  ) : (
-                    <td key={`calc-${column.calc}`} className={`control-calc num${column.calc === 'disponible' && line.disponible < 0 ? ' is-loss' : ''}`}>
-                      {shown(columnValue(line, column), column.money)}
-                    </td>
-                  ),
-                )}
+                {CONTROL_COLUMNS.map((column) => (
+                  <td key={column.field ?? `calc-${column.calc}`} className={`${column.field ? '' : 'control-calc '}${column.calc === 'disponible' && line.disponible < 0 ? 'is-loss' : ''}`.trim()}>
+                    {shown(columnValue(line, column), column.money)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -172,52 +162,4 @@ export function ControlGeneral() {
 function shown(value: number, asMoney: boolean) {
   if (asMoney) return money(value)
   return value ? value.toLocaleString('es-GT') : ''
-}
-
-function Cell({
-  year,
-  line,
-  column,
-  field,
-  onSave,
-}: {
-  year: number
-  line: ControlLine
-  column: ControlColumn
-  field: ControlField
-  onSave: (year: number, month: number, field: ControlField, value: number | null) => void
-}) {
-  const { allows } = useStore()
-  const value = line.values[field]
-  const auto = line.auto[field]
-  const manual = Boolean(line.manual[field])
-  const text = value ? String(value) : ''
-  const calculated = column.money ? money(auto) : String(auto)
-  return (
-    <input
-      className="num"
-      inputMode="decimal"
-      readOnly={!allows('control_editar')}
-      defaultValue={text}
-      key={`${year}-${line.month}-${field}-${value}-${manual}`}
-      aria-label={`${column.label} · ${line.label}`}
-      title={manual ? `Escrito a mano. La app calcula ${calculated}. Bórralo para volver al cálculo.` : 'Calculado por la app. Escribe otra cifra para fijarla.'}
-      onBlur={(event) => {
-        const raw = event.target.value.trim()
-        if (!raw) {
-          if (manual) onSave(year, line.month, field, null)
-          else event.target.value = text
-          return
-        }
-        const amount = parseAmount(raw)
-        if (!Number.isFinite(amount) || (amount < 0 && field !== 'diferencia')) {
-          event.target.value = text
-          return
-        }
-        const next = column.money ? amount : Math.round(amount)
-        if (manual && next === auto) onSave(year, line.month, field, null)
-        else if (next !== value) onSave(year, line.month, field, next)
-      }}
-    />
-  )
 }

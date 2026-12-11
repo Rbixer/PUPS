@@ -73,7 +73,7 @@ export function controlSheet(year: number, rows: ControlRow[], state?: AppState,
   const auto = state ? controlAuto(state, year, goal) : undefined
   const months = CONTROL_MONTHS.map((label, index) => {
     const month = index + 1
-    return lineFrom(label, month, rows.find((item) => item.year === year && item.month === month), auto?.[index] ?? blankValues())
+    return lineFrom(label, month, state ? undefined : rows.find((item) => item.year === year && item.month === month), auto?.[index] ?? blankValues())
   })
   const values = blankValues()
   for (const field of CONTROL_FIELDS) values[field] = round2(months.reduce((total, item) => total + item.values[field], 0))

@@ -113,19 +113,16 @@ describe('control general automático', () => {
     expect(months[2].diferencia).toBe(347)
   })
 
-  it('la cifra escrita a mano manda y el resto sigue automático', () => {
+  it('una cifra guardada ya no pisa lo que llega de la app', () => {
     const base = state()
     const sheet = controlSheet(2025, [{ year: 2025, month: 3, values: { luz: 450, extra: 30 } }], base)
     const march = sheet.months[2]
-    expect(march.values.luz).toBe(450)
-    expect(march.auto.luz).toBe(400)
-    expect(march.manual).toEqual({ luz: true, deas: true })
-    expect(march.values.deas).toBe(30)
+    expect(march.values.luz).toBe(400)
+    expect(march.manual).toEqual({})
+    expect(march.values.deas).toBe(80)
     expect(march.values.local).toBe(3500)
     expect(march.ingresos).toBe(220 + 300 + 75 + 115)
-    expect(march.gastos).toBe(3500 + 450 + 300 + 150 + 800 + 1000 + 120 + 30 + 3505 + 900 + 60)
-    expect(march.disponible).toBe(march.ingresos - march.gastos)
-    expect(sheet.totals.values.luz).toBe(450)
+    expect(sheet.totals.values.luz).toBe(400)
     expect(sheet.totals.paquetes).toBe(3)
   })
 

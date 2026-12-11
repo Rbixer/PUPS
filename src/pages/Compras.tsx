@@ -900,14 +900,20 @@ function History() {
 }
 
 function Suppliers() {
-  const { state, saveSupplier } = useStore()
+  const { state, saveSupplier, correctPurchasePrices } = useStore()
   const suppliers = state.suppliers ?? []
   const [form, setForm] = useState<Supplier>(blankSupplier)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [priceError, setPriceError] = useState('')
+  const [priceNotice, setPriceNotice] = useState('')
+  const [totalsId, setTotalsId] = useState<string | null>(null)
+  const [priceId, setPriceId] = useState<string | null>(null)
+  const [costs, setCosts] = useState<string[]>([])
   const editing = suppliers.some((item) => item.id === form.id)
-  const owed = (id: string) => (state.payables ?? []).filter((item) => item.supplierId === id).reduce((sum, item) => sum + payableBalance(item), 0)
-  const bought = (id: string) => (state.purchases ?? []).filter((item) => item.supplierId === id).reduce((sum, item) => sum + item.total, 0)
+  const payables = state.payables ?? []
+  const owed = (id: string) => payables.filter((item) => item.supplierId === id).reduce((sum, item) => sum + payableBalance(item), 0)
+  const bought = (id: string) => (state.purchases ?? []).filter((item) => item.supplierId === id && !item.stage).reduce((sum, item) => sum + item.total, 0)
 
   return (
     <div className="biz-split">
@@ -978,23 +984,113 @@ function Suppliers() {
                 </tr>
               </thead>
               <tbody>
-                {suppliers.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <strong>{item.name}</strong>
-                      <small>{[item.nit && `NIT ${item.nit}`, item.phone, item.contact].filter(Boolean).join(' · ') || 'Sin datos de contacto'}</small>
-                    </td>
-                    <td className="num">{money(bought(item.id))}</td>
-                    <td className={`num ${owed(item.id) > 0 ? 'hot-text' : ''}`}>{money(owed(item.id))}</td>
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setForm(item)}>
-                          Editar
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {suppliers.map((item) => {
+                  const invoices = (state.purchases ?? []).filter((purchase) => purchase.supplierId === item.id && !purchase.stage)
+                  return (
+                    <Fragment key={item.id}>
+                      <tr>
+                        <td>
+                          <strong>{item.name}</strong>
+                          <small>{[item.nit && `NIT ${item.nit}`, item.phone, item.contact].filter(Boolean).join(' · ') || 'Sin datos de contacto'}</small>
+                        </td>
+                        <td className="num">{money(bought(item.id))}</td>
+                        <td className={`num ${owed(item.id) > 0 ? 'hot-text' : ''}`}>{money(owed(item.id))}</td>
+                        <td>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => {
+                                setTotalsId((current) => (current === item.id ? null : item.id))
+                                setPriceId(null)
+                              }}
+                            >
+                              {totalsId === item.id ? 'Cerrar' : 'Totales'}
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setForm(item)}>
+                              Editar
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {totalsId === item.id ? (
+                        <tr>
+                          <td colSpan={4}>
+                            {invoices.length === 0 ? (
+                              <p className="hint">Este proveedor no tiene compras con factura. El comprado y el saldo aparecen al registrarlas.</p>
+                            ) : (
+                              <div className="biz-stack">
+                                <p className="hint">Estos son los totales de las compras. Al corregir un precio cambian el comprado, el saldo y el control general.</p>
+                                {invoices.map((purchase) => {
+                                  const payable = purchase.payableId ? payables.find((bill) => bill.id === purchase.payableId) : undefined
+                                  const balance = payable ? payableBalance(payable) : 0
+                                  return (
+                                    <div key={purchase.id}>
+                                      <div className="pay-pair">
+                                        <strong>{purchase.number}</strong>
+                                        <span>{longDate(purchase.date)}</span>
+                                        <span>{money(purchase.total)}</span>
+                                        {purchase.terms === 'contado' ? <Tag tone="ok">{purchase.method}</Tag> : balance > 0 ? <Tag tone="warn">Debe {money(balance)}</Tag> : <Tag tone="ok">Pagado</Tag>}
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          onClick={() => {
+                                            if (priceId === purchase.id) {
+                                              setPriceId(null)
+                                              return
+                                            }
+                                            setPriceId(purchase.id)
+                                            setCosts(purchase.lines.map((line) => String(line.cost)))
+                                            setPriceError('')
+                                          }}
+                                        >
+                                          {priceId === purchase.id ? 'Cerrar' : 'Precio'}
+                                        </button>
+                                      </div>
+                                      {priceId === purchase.id ? (
+                                        <form
+                                          className="purchase-price"
+                                          onSubmit={(event) => {
+                                            event.preventDefault()
+                                            const result = correctPurchasePrices(purchase.id, costs.map((value) => amountOf(value)))
+                                            if (!result.ok) {
+                                              setPriceNotice('')
+                                              setPriceError(result.error)
+                                              return
+                                            }
+                                            setPriceError('')
+                                            setPriceNotice(`${purchase.number} quedó en ${money(result.value.total)}.`)
+                                            setPriceId(null)
+                                          }}
+                                        >
+                                          {purchase.lines.map((line, index) => (
+                                            <Field key={`${purchase.id}-${index}`} label={`${line.qty}× ${line.description}`}>
+                                              <input
+                                                className="num"
+                                                inputMode="decimal"
+                                                aria-label={`Costo de ${line.description}`}
+                                                value={costs[index] ?? ''}
+                                                onChange={(event) => setCosts((current) => current.map((value, at) => (at === index ? event.target.value : value)))}
+                                              />
+                                            </Field>
+                                          ))}
+                                          <button type="submit" className="btn btn-primary btn-sm">
+                                            Guardar precio
+                                          </button>
+                                        </form>
+                                      ) : null}
+                                    </div>
+                                  )
+                                })}
+                                <Flash error={priceError} notice={priceNotice} />
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>
