@@ -55,7 +55,7 @@ function Run() {
     const deductions = amountOf(deductionText(id)) || 0
     return { extra: amountOf(adjust[id]?.extra ?? '') || 0, deductions, purchases: Math.min(owed[id] ?? 0, deductions) }
   }
-  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id)))
+  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id), state.sales))
   const totals = payrollTotals(lines)
   const setField = (id: string, key: 'extra' | 'deductions', value: string) =>
     setAdjust((current) => ({ ...current, [id]: { extra: current[id]?.extra ?? '', deductions: deductionText(id), [key]: value } }))

@@ -126,6 +126,7 @@
 .stepper button { width: 32px; height: 32px; border: 0; background: var(--cream); cursor: pointer; font-size: 1rem; color: inherit; }
 .stepper span { min-width: 30px; text-align: center; font-weight: 650; }
 .cart-sum { display: grid; gap: 10px; padding: 14px 18px; }
+.cart-sum .pos-code { flex: 0 0 128px; max-width: 140px; }
 .cart-sum dl { margin: 0; display: grid; gap: 6px; }
 .cart-sum dl div { display: flex; justify-content: space-between; gap: 12px; }
 .cart-sum dt { color: var(--muted); }

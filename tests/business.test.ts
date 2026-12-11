@@ -38,14 +38,18 @@ function balancedJournal(state: AppState) {
 describe('ventas de mostrador', () => {
   it('descuenta existencia, crea el ingreso y deja el kárdex', () => {
     const seed = createSeed()
+    const withGroomer: AppState = {
+      ...seed,
+      users: [...seed.users, { id: 'u-groom', name: 'Rosa', username: 'rosa', password: '', role: 'Trabajador', active: true, employeeCode: '1001' }],
+    }
     const { state, value: sale } = apply(
-      seed,
-      ops.recordSale(seed, {
+      withGroomer,
+      ops.recordSale(withGroomer, {
         clientName: 'Ana',
         phone: '5555 2222',
         lines: [
           { productId: 'collar', name: 'Collar', qty: 2, price: 45 },
-          { name: 'Corte de uñas', qty: 1, price: 30 },
+          { name: 'Corte de uñas', qty: 1, price: 30, employeeCode: '1001' },
         ],
         discount: 10,
         method: 'Efectivo',
@@ -591,7 +595,7 @@ describe('corte de caja', () => {
     const visit = { ...seed.appointments[0], status: 'completada' as const, cost: 150, date: isoDate() }
     const charged = apply(seed, ops.chargeAppointment(seed, visit, 'Efectivo', true, true)).state
     expect(charged.movements[0].invoiced).toBe(true)
-    const sold = apply(seed, ops.recordSale(seed, { clientName: '', phone: '', lines: [{ name: 'Baño', qty: 1, price: 90 }], discount: 0, method: 'Efectivo', invoiced: true }))
+    const sold = apply(seed, ops.recordSale(seed, { clientName: '', phone: '', lines: [{ name: 'Cargo', qty: 1, price: 90 }], discount: 0, method: 'Efectivo', invoiced: true }))
     expect(sold.value.invoiced).toBe(true)
     expect(sold.state.movements[0].invoiced).toBe(true)
   })
@@ -603,7 +607,7 @@ describe('contabilidad', () => {
     state = withSupplier(state).state
     const supplierId = state.suppliers![0].id
     state = apply(state, ops.recordPurchase(state, { date: isoDate(), supplierId, invoice: 'F-1', withTax: true, lines: [{ productId: 'collar', description: 'Collar', qty: 5, cost: 22.4 }, { description: 'Toallas', qty: 1, cost: 56 }], terms: 'credito', notes: '' })).state
-    state = apply(state, ops.recordSale(state, { clientName: 'Eva', phone: '', lines: [{ productId: 'collar', name: 'Collar', qty: 3, price: 45 }, { name: 'Baño', qty: 1, price: 112 }], discount: 0, method: 'Tarjeta', invoiced: true })).state
+    state = apply(state, ops.recordSale(state, { clientName: 'Eva', phone: '', lines: [{ productId: 'collar', name: 'Collar', qty: 3, price: 45 }, { name: 'Cargo', qty: 1, price: 112 }], discount: 0, method: 'Tarjeta', invoiced: true })).state
     state = apply(state, ops.payPayable(state, { payableId: state.payables![0].id, amount: 100, method: 'Efectivo', date: isoDate() })).state
     state = apply(state, ops.adjustStock(state, { productId: 'collar', qty: 1, kind: 'consumo', note: 'Se rompió' })).state
     state = apply(state, ops.savePayable(state, { date: isoDate(), dueDate: isoDate(), supplierName: 'Empresa eléctrica', invoice: '', concept: 'Luz', category: 'Luz', amount: 300 })).state
@@ -640,8 +644,8 @@ describe('contabilidad', () => {
 
   it('en régimen general solo cobra IVA a los cobros facturados', () => {
     const seed: AppState = { ...createSeed(), settings: { ...createSeed().settings, taxRegime: 'general' }, movements: [], sales: [], stockMoves: [] }
-    const billed = apply(seed, ops.recordSale(seed, { clientName: 'Ana', phone: '', lines: [{ name: 'Baño', qty: 1, price: 112 }], discount: 0, method: 'Efectivo', invoiced: true }))
-    const plain = apply(billed.state, ops.recordSale(billed.state, { clientName: 'Luis', phone: '', lines: [{ name: 'Baño', qty: 1, price: 112 }], discount: 0, method: 'Efectivo', invoiced: false }))
+    const billed = apply(seed, ops.recordSale(seed, { clientName: 'Ana', phone: '', lines: [{ name: 'Cargo', qty: 1, price: 112 }], discount: 0, method: 'Efectivo', invoiced: true }))
+    const plain = apply(billed.state, ops.recordSale(billed.state, { clientName: 'Luis', phone: '', lines: [{ name: 'Cargo', qty: 1, price: 112 }], discount: 0, method: 'Efectivo', invoiced: false }))
     const entries = buildJournal(plain.state)
     const ivaOf = (name: string) => entries.find((entry) => entry.concept.includes(name))?.lines.find((line) => line.code === '2104')?.credit ?? 0
     expect(ivaOf('Ana')).toBe(Math.round((112 - 112 / 1.12) * 100) / 100)

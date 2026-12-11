@@ -268,6 +268,10 @@ export type SaleLine = {
   /** Quién modificó el precio (id y nombre al momento de la venta). */
   priceBy?: string
   priceByName?: string
+  /** Trabajador que hizo el grooming, cuando la línea es ese servicio. */
+  employeeCode?: string
+  employeeId?: string
+  employeeName?: string
 }
 
 export type SaleStatus = 'pagada' | 'por cobrar' | 'anulada'

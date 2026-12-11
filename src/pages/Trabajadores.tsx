@@ -55,7 +55,7 @@ export function Trabajadores() {
         <div>
           <p className="eyebrow">Equipo</p>
           <h1>Trabajadores</h1>
-          <p className="hint">Cada persona entra con su usuario. Ve sus citas, fichas, tareas y asistencia. No ve caja, compras ni finanzas. El código se guarda en las citas que registra.</p>
+          <p className="hint">Cada persona entra con su usuario. Ve sus citas, fichas, tareas y asistencia. No ve caja, compras ni finanzas. El código se guarda en las citas que registra y en el grooming que se cobra en el punto de venta.</p>
         </div>
       </header>
 
@@ -237,8 +237,8 @@ export function Trabajadores() {
         </div>
         <p className="hint">
           {editingId
-            ? 'El código no cambia. Al guardar una cita con su usuario, esa cita suma en su cuenta.'
-            : 'Al crearlo se genera una clave temporal. Dásela al trabajador: al entrar tendrá que elegir la suya. El código no cambia y se guarda en las citas que registra.'}
+            ? 'El código no cambia. Una cita con su usuario, o un grooming cobrado en el punto de venta con su código, suma en su cuenta.'
+            : 'Al crearlo se genera una clave temporal. Dásela al trabajador: al entrar tendrá que elegir la suya. El código no cambia: queda en las citas que registra y en el grooming del punto de venta.'}
         </p>
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear trabajador'}

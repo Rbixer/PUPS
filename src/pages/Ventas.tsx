@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { METHODS as PAY_METHODS } from '../catalog'
 import { amountOf, Dialog, Field, Flash, InvoiceChoice, Metrics, Tabs, Tag } from '../components/ui'
 import { count, isoDate, longDate, money, monthTitle, shiftMonth } from '../format'
+import { isGroomingCharge } from '../grooming'
 import { cleanNit, round2 } from '../ops'
 import { categoryNames, shelfOf } from '../shop'
 import { useStore } from '../store'
@@ -18,6 +19,9 @@ type CartLine = {
   /** Precio de lista del producto; si el precio de la línea es otro, la venta lo deja anotado. */
   listPrice?: number
   max?: number
+  employeeCode?: string
+  employeeId?: string
+  employeeName?: string
 }
 
 const PAGE = 60
@@ -64,7 +68,7 @@ function Register() {
   const [shown, setShown] = useState(PAGE)
   const [cart, setCart] = useState<CartLine[]>([])
   const [client, setClient] = useState({ name: '', nit: 'CF', phone: '' })
-  const [service, setService] = useState({ name: '', price: '' })
+  const [service, setService] = useState({ name: '', price: '', code: '' })
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<string>('Efectivo')
   const [invoiced, setInvoiced] = useState(false)
@@ -82,6 +86,16 @@ function Register() {
   const total = round2(Math.max(0, subtotal - off))
   const change = method === 'Efectivo' && received ? round2((amountOf(received) || 0) - total) : null
   const seller = currentUser?.name ?? 'el vendedor'
+  const serviceCode = service.code.trim()
+  const serviceGrooming = isGroomingCharge(service.name)
+  const serviceWorker = state.users.find((user) => user.active && user.employeeCode === serviceCode)
+  const serviceHint = !serviceGrooming
+    ? ''
+    : serviceWorker
+      ? `${[serviceWorker.name, serviceWorker.lastName].filter(Boolean).join(' ')} · ${serviceWorker.employeeCode}`
+      : serviceCode.length >= 4
+        ? 'Ese código no es de un trabajador activo.'
+        : 'En un grooming escribe el código de quien lo hizo.'
 
   function add(productId: string) {
     const item = products.find((product) => product.id === productId)
@@ -137,13 +151,38 @@ function Register() {
 
   function addService() {
     const price = amountOf(service.price)
-    if (!service.name.trim() || !Number.isFinite(price) || price <= 0) {
+    const name = service.name.trim()
+    if (!name || !Number.isFinite(price) || price <= 0) {
       setError('El servicio necesita nombre y precio.')
       return
     }
+    const code = service.code.trim()
+    const grooming = isGroomingCharge(name)
+    const worker = state.users.find((user) => user.active && user.employeeCode === code)
+    if (grooming && !code) {
+      setError('En un grooming escribe el código de quien lo hizo.')
+      return
+    }
+    if (grooming && !worker?.employeeCode) {
+      setError('Ese código no es de un trabajador activo.')
+      return
+    }
     setError('')
-    setCart((current) => [...current, { key: `svc-${Date.now()}`, name: service.name.trim(), qty: 1, qtyText: '1', price, priceText: String(price) }])
-    setService({ name: '', price: '' })
+    setCart((current) => [
+      ...current,
+      {
+        key: `svc-${Date.now()}`,
+        name,
+        qty: 1,
+        qtyText: '1',
+        price,
+        priceText: String(price),
+        ...(grooming && worker?.employeeCode
+          ? { employeeCode: worker.employeeCode, employeeId: worker.id, employeeName: [worker.name, worker.lastName].filter(Boolean).join(' ') }
+          : {}),
+      },
+    ])
+    setService({ name: '', price: '', code: '' })
   }
 
   function charge() {
@@ -158,7 +197,13 @@ function Register() {
       clientName: client.name,
       nit: client.nit,
       phone: client.phone,
-      lines: cart.map((line) => ({ productId: line.productId, name: line.name, qty: line.qty, price: line.price })),
+      lines: cart.map((line) => ({
+        productId: line.productId,
+        name: line.name,
+        qty: line.qty,
+        price: line.price,
+        ...(line.employeeCode ? { employeeCode: line.employeeCode } : {}),
+      })),
       discount: off,
       method,
       invoiced,
@@ -251,7 +296,13 @@ function Register() {
                 <li key={line.key}>
                   <div>
                     <strong>{line.name}</strong>
-                    <small>{line.productId ? `Existencia ${line.max ?? 0} · precio de lista ${money(line.listPrice ?? 0)}` : 'Servicio'}</small>
+                    <small>
+                      {line.productId
+                        ? `Existencia ${line.max ?? 0} · precio de lista ${money(line.listPrice ?? 0)}`
+                        : line.employeeCode
+                          ? `Grooming · código ${line.employeeCode}${line.employeeName ? ` · ${line.employeeName}` : ''}`
+                          : 'Servicio'}
+                    </small>
                     {modified ? (
                       <small className="price-note">
                         Precio modificado por {seller} (lista {money(line.listPrice ?? 0)})
@@ -298,10 +349,22 @@ function Register() {
             <Field label="Precio">
               <input className="num" inputMode="decimal" value={service.price} onChange={(event) => setService({ ...service, price: event.target.value })} style={{ width: 90 }} />
             </Field>
+            <Field className="pos-code" label="Código">
+              <input
+                className="num"
+                inputMode="numeric"
+                autoComplete="off"
+                value={service.code}
+                placeholder="1001"
+                aria-label="Código de quien hizo el grooming"
+                onChange={(event) => setService({ ...service, code: event.target.value })}
+              />
+            </Field>
             <button type="button" className="btn btn-ghost btn-sm" onClick={addService}>
               Sumar
             </button>
           </div>
+          {serviceHint ? <p className={serviceGrooming && serviceCode.length >= 4 && !serviceWorker ? 'hint hot-text' : 'hint'}>{serviceHint}</p> : null}
           <div className="form-pair">
             <Field label="Nombre del cliente">
               <input value={client.name} onChange={(event) => setClient({ ...client, name: event.target.value })} placeholder="Consumidor final" />
@@ -410,6 +473,7 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
                 <tr key={index}>
                   <td>
                     {line.qty} × {line.name}
+                    {line.employeeCode ? <small className="ticket-note">Código {line.employeeCode}{line.employeeName ? ` · ${line.employeeName}` : ''}</small> : null}
                     {line.listPrice !== undefined ? <small className="ticket-note">Precio modificado por {line.priceByName || 'el vendedor'} (lista {money(line.listPrice)})</small> : null}
                   </td>
                   <td>{money(line.qty * line.price)}</td>
@@ -538,7 +602,7 @@ function History() {
                       <td>
                         {sale.clientName || 'Mostrador'}
                         {sale.nit ? <small>NIT {sale.nit}</small> : null}
-                        <small>{sale.lines.map((line) => `${line.qty}× ${line.name}`).join(', ')}</small>
+                        <small>{sale.lines.map((line) => `${line.qty}× ${line.name}${line.employeeCode ? ` (${line.employeeCode})` : ''}`).join(', ')}</small>
                         {sale.lines
                           .filter((line) => line.listPrice !== undefined)
                           .map((line, index) => (

@@ -1,3 +1,4 @@
+import { isGroomingCharge } from './grooming'
 import { addDays, isoDate, money, newId, normalizePhone } from './format'
 import { appointmentDue } from './visit'
 import { fold, matchProduct, type InventoryImportRow } from './inventoryImport'
@@ -262,14 +263,25 @@ function shift(products: CatalogItem[], productId: string, qty: number, kind: St
   return move
 }
 
-function lineSummary(lines: { name: string; qty: number; price: number }[]) {
-  return lines.map((line) => `· ${line.name} × ${line.qty} — ${money(line.price * line.qty)}`).join('\n')
+function lineSummary(lines: { name: string; qty: number; price: number; employeeCode?: string }[]) {
+  return lines
+    .map((line) => {
+      const who = line.employeeCode ? ` · código ${line.employeeCode}` : ''
+      return `· ${line.name} × ${line.qty} — ${money(line.price * line.qty)}${who}`
+    })
+    .join('\n')
+}
+
+function groomerByCode(users: AppState['users'], code: string) {
+  const trimmed = code.trim()
+  if (!trimmed) return undefined
+  return users.find((user) => user.active && user.employeeCode === trimmed)
 }
 
 export type SaleInput = {
   clientName: string
   phone: string
-  lines: { productId?: string; name: string; qty: number; price: number }[]
+  lines: { productId?: string; name: string; qty: number; price: number; employeeCode?: string }[]
   discount: number
   method: string
   date?: string
@@ -319,7 +331,22 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
       })
     } else {
       if (!line.name) return fail('Cada servicio necesita un nombre.')
-      lines.push({ name: line.name, qty: line.qty, price: line.price })
+      if (isGroomingCharge(line.name)) {
+        const code = (line.employeeCode ?? '').trim()
+        if (!code) return fail('En un grooming escribe el código de quien lo hizo.')
+        const worker = groomerByCode(state.users, code)
+        if (!worker?.employeeCode) return fail('Ese código no es de un trabajador activo.')
+        lines.push({
+          name: line.name,
+          qty: line.qty,
+          price: line.price,
+          employeeCode: worker.employeeCode,
+          employeeId: worker.id,
+          employeeName: fullName(worker),
+        })
+      } else {
+        lines.push({ name: line.name, qty: line.qty, price: line.price })
+      }
     }
   }
   const subtotal = round2(lines.reduce((sum, line) => sum + line.qty * line.price, 0))
@@ -1649,6 +1676,16 @@ function priceStamp(sale: Sale) {
   )
 }
 
+function groomStamp(sale: Sale) {
+  return JSON.stringify(
+    sale.lines.map((line) => ({
+      code: line.employeeCode ?? '',
+      id: line.employeeId ?? '',
+      name: line.employeeName ?? '',
+    })),
+  )
+}
+
 function fileOfSlip(photo?: string) {
   if (!photo) return true
   return photo.startsWith('data:image/') || photo.startsWith('data:application/pdf;') || /^\/api\/media\/[0-9a-f]{32}\.(png|jpg|webp|gif|pdf)$/.test(photo)
@@ -1672,6 +1709,7 @@ export function auditIncoming(
       continue
     }
     if (priceStamp(prev) !== priceStamp(next)) return 'El precio de una venta ya registrada no se puede cambiar.'
+    if (groomStamp(prev) !== groomStamp(next)) return 'El código del grooming de una venta ya registrada no se puede cambiar.'
   }
   for (const prev of before.cashCloses ?? []) {
     const next = (after.cashCloses ?? []).find((item) => item.id === prev.id)
@@ -1704,8 +1742,20 @@ export function auditIncoming(
     for (const line of sale.lines) {
       if (!line.productId) {
         if (line.listPrice !== undefined || line.priceBy || line.priceByName) return 'Un servicio no lleva modificación de precio de lista.'
+        if (isGroomingCharge(line.name)) {
+          const code = (line.employeeCode ?? '').trim()
+          if (!code) return 'En un grooming escribe el código de quien lo hizo.'
+          const worker = groomerByCode(after.users, code)
+          if (!worker) return 'Ese código no es de un trabajador activo.'
+          if ((line.employeeId && line.employeeId !== worker.id) || (line.employeeName && line.employeeName !== fullName(worker))) {
+            return 'El código del grooming no coincide con el trabajador.'
+          }
+        } else if (line.employeeCode || line.employeeId || line.employeeName) {
+          return 'Ese cargo no es un grooming y no lleva código.'
+        }
         continue
       }
+      if (line.employeeCode || line.employeeId || line.employeeName) return 'Un producto no lleva código de grooming.'
       const product = (before.products ?? []).find((item) => item.id === line.productId) ?? (after.products ?? []).find((item) => item.id === line.productId)
       if (!product) return 'Un producto de la venta ya no está en el catálogo.'
       const catalog = round2(product.price)

@@ -303,7 +303,7 @@ describe('venta con precio modificado y NIT', () => {
 
   it('el NIT queda en CF por defecto y se normaliza cuando se escribe', () => {
     const state = seed()
-    const sale = (nit?: string) => apply(state, ops.recordSale(state, { clientName: '', phone: '', lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo', nit })).value.nit
+    const sale = (nit?: string) => apply(state, ops.recordSale(state, { clientName: '', phone: '', lines: [{ name: 'Cargo', qty: 1, price: 100 }], discount: 0, method: 'Efectivo', nit })).value.nit
     expect(sale()).toBe('CF')
     expect(sale('  ')).toBe('CF')
     expect(sale('c/f')).toBe('CF')

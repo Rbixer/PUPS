@@ -17,9 +17,9 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   )
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <label className="field">
+    <label className={className ? `field ${className}` : 'field'}>
       <span>{label}</span>
       {children}
     </label>

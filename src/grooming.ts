@@ -33,6 +33,22 @@ export function packageName(id?: string | null) {
   return GROOMING_PACKAGES.find((item) => item.id === id)?.label ?? ''
 }
 
+const GROOMING_HINTS = ['grooming', 'bano', 'corte', 'premium', 'stripping', 'higien', 'deslan', 'unas', 'estandar', 'basico', 'paquete', 'secado', 'cepill']
+
+function plainCharge(value: string) {
+  return value
+    .trim()
+    .toLocaleLowerCase('es')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+/** Un cargo de mostrador es grooming cuando el nombre es un servicio o un paquete, no un producto. */
+export function isGroomingCharge(name: string) {
+  const key = plainCharge(name)
+  return key.length >= 4 && GROOMING_HINTS.some((hint) => key.includes(hint))
+}
+
 /** Paquete que entra en Control general: el de la cita, o el de la constancia si la cita es anterior. */
 export function countedPackage(appointment: { packageId?: string | null; report?: Pick<GroomingReport, 'plan' | 'packageId'> }) {
   if (appointment.packageId === null) return null
