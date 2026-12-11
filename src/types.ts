@@ -213,6 +213,8 @@ export type Movement = {
   id: string
   type: 'ingreso' | 'egreso'
   date: string
+  /** Momento en que se registró. Sirve para que un segundo corte del mismo día no vuelva a contar lo anterior. */
+  at?: string
   concept: string
   amount: number
   method: string

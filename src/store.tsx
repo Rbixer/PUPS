@@ -1023,7 +1023,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const short = movement.type === 'egreso' ? ops.pettyShort(current.movements, movement.method, movement.amount) : null
           if (short) return { ok: false, error: short }
           const document = movement.document?.trim() || ops.nextDocument(current, movement.type)
-          const next: Movement = { ...movement, id: newId(), document, concept, notes: movement.notes.trim(), amount: ops.round2(movement.amount) }
+          const next: Movement = { ...movement, id: newId(), at: new Date().toISOString(), document, concept, notes: movement.notes.trim(), amount: ops.round2(movement.amount) }
           return { ok: true, value: next, patch: { movements: [next, ...current.movements] } }
         }),
       saveProduct: (product) => {

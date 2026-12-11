@@ -165,6 +165,16 @@ export function closedOn(state: Pick<AppState, 'cashCloses'>, date: string) {
   return (state.cashCloses ?? []).some((item) => (item.from ?? item.date) <= date && date <= item.date)
 }
 
+function newestClose(state: Pick<AppState, 'cashCloses'>) {
+  return [...(state.cashCloses ?? [])].sort((a, b) => b.date.localeCompare(a.date) || (b.closedAt || '').localeCompare(a.closedAt || ''))[0]
+}
+
+/** El día del último corte puede cerrarse otra vez. Los días anteriores siguen cerrados. */
+export function openAfterClose(state: Pick<AppState, 'cashCloses'>, date: string) {
+  const latest = newestClose(state)
+  return Boolean(latest && latest.date === date)
+}
+
 export type ChargeNote = { document: string; amount: number; created: boolean; removed?: boolean }
 
 /**
@@ -208,6 +218,7 @@ export function chargeAppointment(
       id: newId(),
       type: 'ingreso',
       date,
+      at: new Date().toISOString(),
       concept: chargeConcept(appointment),
       amount: appointmentDue(appointment),
       method: method ?? 'Efectivo',
@@ -380,6 +391,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     id: newId(),
     type: 'ingreso',
     date,
+    at: new Date().toISOString(),
     concept: client ? `Venta ${number} · ${client}` : `Venta ${number}`,
     amount: total,
     method: input.method,
@@ -490,6 +502,7 @@ export function settleOrder(state: AppState, movementId: string, method: string,
   const next: Movement = {
     ...movement,
     date,
+    at: new Date().toISOString(),
     method,
     notes: movement.notes.replace(PENDING_ORDER, `Cobrado el ${date}.`),
     invoiced,
@@ -537,6 +550,7 @@ export function voidSale(state: AppState, saleId: string, reason: string, date =
         id: newId(),
         type: 'egreso',
         date,
+        at: new Date().toISOString(),
         concept: `Devolución ${sale.number}${sale.clientName ? ` · ${sale.clientName}` : ''}`,
         amount: movement.amount,
         method: movement.method,
@@ -864,6 +878,7 @@ export function recordPurchase(state: AppState, input: PurchaseInput): Op<Purcha
         id: newId(),
         type: 'egreso',
         date: input.date,
+        at: new Date().toISOString(),
         concept: `Compra ${number} · ${supplier.name}`,
         amount: total,
         method: input.method ?? 'Efectivo',
@@ -1267,6 +1282,7 @@ export function payPayable(state: AppState, input: { payableId: string; amount: 
     id: newId(),
     type: 'egreso',
     date: input.date,
+    at: new Date().toISOString(),
     concept: `Pago ${payable.number} · ${payable.supplierName}`,
     amount,
     method: input.method,
@@ -1312,6 +1328,7 @@ export function payFixedCost(state: AppState, input: { fixedId: string; period: 
     id: newId(),
     type: 'egreso',
     date: input.date,
+    at: new Date().toISOString(),
     concept: `${fixed.name} · ${input.period}`,
     area: fixed.area ?? defaultArea(fixed.category),
     amount,
@@ -1361,6 +1378,7 @@ export function payPayroll(state: AppState, input: { period: string; lines: Payr
     id: newId(),
     type: 'egreso',
     date: input.date,
+    at: new Date().toISOString(),
     concept: `Planilla ${input.period}`,
     amount: net,
     method: input.method,
@@ -1538,12 +1556,27 @@ export function countTotals(count?: CashCount) {
 
 /** Corte anterior al día, el primer día que cubre el siguiente y con cuánto efectivo arranca. */
 export function cashPeriod(state: Pick<AppState, 'cashCloses' | 'settings'>, date: string) {
-  const previous = (state.cashCloses ?? []).filter((item) => item.date < date).sort((a, b) => b.date.localeCompare(a.date))[0]
+  const previous = (state.cashCloses ?? [])
+    .filter((item) => item.date < date)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.closedAt || '').localeCompare(a.closedAt || ''))[0]
   return {
     previous,
     from: previous ? addDays(previous.date, 1) : date,
     opening: previous ? round2(previous.counted - (previous.depositedAtClose ?? 0)) : (state.settings.cashFloat ?? 0),
   }
+}
+
+/** Periodo de un corte. Si ese día ya se cerró, el siguiente arranca con lo que quedó y no vuelve a contar lo anterior. */
+export function closeWindow(state: AppState, date: string, openingInput = 0) {
+  const again = openAfterClose(state, date)
+  const period = cashPeriod(state, date)
+  const previous = again ? newestClose(state) : period.previous
+  const from = again ? date : period.from
+  const opening = again && previous ? round2(previous.counted - (previous.depositedAtClose ?? 0)) : previous ? period.opening : openingInput
+  const since = previous?.closedAt || ''
+  const movements = again && previous ? state.movements.filter((item) => item.at && item.at >= since) : state.movements
+  const deposits = again && previous ? (state.deposits ?? []).filter((item) => item.at >= since && item.closeId !== previous.id) : state.deposits
+  return { again, previous, summary: cashSummary(movements, date, opening, { from, deposits }) }
 }
 
 /**
@@ -1656,13 +1689,12 @@ export function closeCash(
   state: AppState,
   input: { date: string; opening: number; counted: number; note: string; userId?: string; count?: CashCount; slips?: SlipInput[] },
 ): Op<CashClose> {
-  if (closedOn(state, input.date)) return fail('Ese día ya tiene corte.')
   if (input.date > isoDate()) return fail('No se puede cerrar un día que todavía no llega.')
   if ((state.cashCloses ?? []).some((item) => item.date > input.date)) {
     return fail('Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.')
   }
-  const period = cashPeriod(state, input.date)
-  const opening = period.previous ? period.opening : input.opening
+  const { previous, summary } = closeWindow(state, input.date, input.opening)
+  const opening = summary.opening
   if (!Number.isFinite(opening) || opening < 0) return fail('El fondo de caja no es válido.')
   let count: CashCount | undefined
   if (input.count) {
@@ -1675,7 +1707,6 @@ export function closeCash(
   }
   const counted = count ? countTotals(count).total : input.counted
   if (!Number.isFinite(counted) || counted < 0) return fail('Escribe el efectivo contado.')
-  const summary = cashSummary(state.movements, input.date, opening, { from: period.from, deposits: state.deposits })
   const difference = round2(counted - summary.expected)
   if (difference !== 0 && !input.note.trim()) return fail('Hay diferencia: anota el motivo antes de cerrar.')
 
@@ -1745,7 +1776,7 @@ export function closeCash(
     patch: {
       cashCloses: [close, ...(state.cashCloses ?? [])],
       ...(deposits.length ? { deposits: [...deposits, ...(state.deposits ?? [])] } : {}),
-      ...(period.previous ? {} : { settings: { ...state.settings, cashFloat: summary.opening } }),
+      ...(previous ? {} : { settings: { ...state.settings, cashFloat: summary.opening } }),
     },
   }
 }
@@ -2055,11 +2086,10 @@ export function auditIncoming(
       cashCloses: (after.cashCloses ?? []).filter((item) => item.id !== close.id),
       deposits: (after.deposits ?? []).filter((item) => item.closeId !== close.id),
     }
-    if (closedOn(without, close.date)) return 'Ese día ya tiene corte.'
-    const period = cashPeriod(without, close.date)
-    const opening = period.previous ? period.opening : round2(close.opening)
-    if (period.previous && round2(close.opening) !== opening) return 'El fondo del corte no coincide con lo que quedó en el corte anterior.'
-    const summary = cashSummary(without.movements, close.date, opening, { from: period.from, deposits: without.deposits })
+    const basis = closeWindow(without, close.date, close.opening)
+    if (closedOn(without, close.date) && !basis.again) return 'Ese día ya tiene corte.'
+    const summary = basis.summary
+    if (basis.previous && round2(close.opening) !== summary.opening) return 'El fondo del corte no coincide con lo que quedó en el corte anterior.'
     if (round2(close.opening) !== summary.opening || round2(close.cashIn) !== summary.cashIn || round2(close.cashOut) !== summary.cashOut) {
       return 'El resumen de efectivo del corte no cuadra.'
     }
@@ -2116,7 +2146,13 @@ export function auditIncoming(
 /** Efectivo en caja hoy: lo que contó el último corte más lo que entró y salió después. */
 export function cashOnHand(state: AppState, today = isoDate()) {
   const period = cashPeriod(state, addDays(today, 1))
-  if (period.previous?.date === today) return round2(period.previous.counted - (period.previous.depositedAtClose ?? 0))
+  if (period.previous?.date === today) {
+    const left = round2(period.previous.counted - (period.previous.depositedAtClose ?? 0))
+    const since = period.previous.closedAt
+    const movements = state.movements.filter((item) => item.at && since && item.at >= since)
+    const deposits = (state.deposits ?? []).filter((item) => item.at >= since && item.closeId !== period.previous?.id)
+    return cashSummary(movements, today, left, { from: today, deposits }).expected
+  }
   return cashSummary(state.movements, today, period.opening, { from: period.from, deposits: state.deposits }).expected
 }
 
@@ -2235,6 +2271,7 @@ export function settleEmployeeCredit(state: AppState, saleId: string, method: st
     id: newId(),
     type: 'ingreso',
     date,
+    at: new Date().toISOString(),
     concept: `Cobro compra trabajador ${sale.number} · ${sale.clientName}`,
     amount: sale.total,
     method,

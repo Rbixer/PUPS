@@ -461,7 +461,7 @@ describe('planilla', () => {
 })
 
 describe('corte de caja', () => {
-  it('cuenta el efectivo esperado y bloquea movimientos después del corte', () => {
+  it('cuenta el efectivo esperado y deja hacer otro corte el mismo día', () => {
     const seed = createSeed()
     const date = seed.movements[0].date
     const summary = ops.cashSummary(seed.movements, date, 500)
@@ -471,8 +471,23 @@ describe('corte de caja', () => {
     expect(ops.closeCash(seed, { date, opening: 500, counted: expected - 5, note: '' }).ok).toBe(false)
     const closed = apply(seed, ops.closeCash(seed, { date, opening: 500, counted: expected, note: '' }))
     expect(closed.value.difference).toBe(0)
-    expect(ops.closeCash(closed.state, { date, opening: 500, counted: expected, note: '' }).ok).toBe(false)
-    expect(ops.recordSale(closed.state, { clientName: '', phone: '', date, lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
+    const second = apply(closed.state, ops.closeCash(closed.state, { date, opening: expected, counted: expected, note: '' }))
+    expect(second.value.cashIn).toBe(0)
+    expect(second.value.opening).toBe(expected)
+    expect(second.state.cashCloses?.find((item) => item.id === closed.value.id)?.expected).toBe(closed.value.expected)
+    expect(ops.recordSale(closed.state, { clientName: '', phone: '', date, lines: [{ name: 'Cargo', qty: 1, price: 100 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
+  })
+
+  it('un día ya cubierto sigue cerrado y el corte nuevo no lo repite', () => {
+    const base = { ...createSeed(), movements: [], cashCloses: [], deposits: [], sales: [] }
+    const first = apply(base, ops.closeCash(base, { date: '2026-01-06', opening: 200, counted: 200, note: '' }))
+    const ranged = { ...first.value, from: '2026-01-04' }
+    const state = { ...first.state, cashCloses: [ranged] }
+    expect(ops.recordSale(state, { clientName: '', phone: '', date: '2026-01-04', lines: [{ name: 'Cargo', qty: 1, price: 80 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
+    const next = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 200, counted: 200, note: '' }))
+    expect(next.value.opening).toBe(200)
+    expect(next.value.cashIn).toBe(0)
+    expect(next.state.cashCloses?.find((item) => item.id === ranged.id)?.expected).toBe(ranged.expected)
   })
 
   const cash = (date: string, amount: number, extra: Partial<Movement> = {}): Movement => ({

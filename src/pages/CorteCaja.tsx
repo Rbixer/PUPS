@@ -12,6 +12,7 @@ import {
   cashPeriod,
   cashSplit,
   cashSummary,
+  closeWindow,
   COINS,
   countTotals,
   depositSuggestion,
@@ -78,11 +79,12 @@ export function CorteCaja() {
   const closed = closes.find((item) => (item.from ?? item.date) <= date && date <= item.date)
   const latestClose = closes.reduce((max, item) => (item.date > max ? item.date : max), '')
   const outOfOrder = Boolean(!closed && latestClose && date < latestClose)
-  const period = cashPeriod(state, date)
-  const deposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
-  const summary = closed
-    ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits })
-    : cashSummary(state.movements, date, period.previous ? period.opening : amountOf(opening) || 0, { from: period.from, deposits })
+  const live = closeWindow(state, date, amountOf(opening) || 0)
+  const again = live.again
+  const period = !closed || again ? { previous: live.previous, from: live.summary.from, opening: live.summary.opening } : cashPeriod(state, date)
+  const savedDeposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
+  const savedSummary = closed ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits: savedDeposits }) : null
+  const summary = again || !closed ? live.summary : savedSummary!
   const split = closed?.split ?? summary.split
   const names = new Map(state.users.map((user) => [user.id, user.name]))
   const charges = summary.movements.filter((item) => item.type === 'ingreso' && item.method !== 'Pedido').length
@@ -269,7 +271,7 @@ export function CorteCaja() {
           { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: refillOf('Transferencia') ? `${money(refillOf('Transferencia'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
           {
             label: 'Efectivo esperado',
-            value: money(closed ? closed.expected : summary.expected),
+            value: money(closed && !again ? closed.expected : summary.expected),
             detail: `Viene ${money(summary.opening)} + entradas ${money(summary.cashIn)} − salidas ${money(summary.cashOut)}${summary.deposited ? ` − depósitos ${money(summary.deposited)}` : ''}`,
           },
         ]}
@@ -277,13 +279,16 @@ export function CorteCaja() {
 
       {noAccounts ? <BankAccounts /> : null}
 
-      {closed ? null : (
+      {closed && !again ? null : (
         <form className="ledger close-form" onSubmit={close}>
           <header className="module-bar">
-            <h2>Cerrar el corte</h2>
+            <h2>{again ? 'Otro corte de este día' : 'Cerrar el corte'}</h2>
             <Tag tone="warn">Abierto</Tag>
           </header>
           <div className="biz-form">
+            {again ? (
+              <p className="hint">Este día ya tiene un corte. Este otro arranca con lo que quedó en caja y no vuelve a contar lo que ya se cerró.</p>
+            ) : null}
             {summary.from !== date ? (
               <p className="hint">
                 Este corte cubre del {longDate(summary.from)} al {longDate(date)}, porque el último corte fue el {longDate(period.previous!.date)}.
@@ -523,7 +528,7 @@ export function CorteCaja() {
       <CloseReport
         key={closed?.id ?? 'abierto'}
         closed={closed}
-        summary={summary}
+        summary={closed && savedSummary ? savedSummary : summary}
         split={split}
         methods={methods}
         count={closed ? closed.count : touched ? draft : undefined}
