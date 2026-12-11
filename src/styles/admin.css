@@ -316,6 +316,51 @@
 .admin .btn-amber:hover { border-color: #e6c982; background: #ffe9c2; }
 .admin .btn:focus-visible { outline: 2px solid var(--aqua-ink); outline-offset: 2px; }
 
+/* Historial de compras: el pago queda solo y las acciones forman una columna pareja. */
+.admin .purchase-history td.status { white-space: nowrap; }
+.admin .purchase-history th.actions,
+.admin .purchase-history td.actions {
+  width: 1%;
+  padding-left: 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+.admin .purchase-actions {
+  display: inline-flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-bg);
+  vertical-align: middle;
+}
+.admin .purchase-actions .btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  border-right: 1px solid var(--line-soft);
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+.admin .purchase-actions .btn:last-child { border-right: 0; }
+.admin .purchase-actions .for-pdf { width: 3.4rem; }
+.admin .purchase-actions .for-price { width: 4.6rem; }
+.admin .purchase-actions .for-remove { width: 6rem; }
+.admin .purchase-actions .btn-ghost { color: var(--text-2); }
+.admin .purchase-actions .btn-ghost:hover { background: var(--navy-50); color: var(--navy); }
+.admin .purchase-actions .is-on { background: var(--navy); color: #fff; }
+.admin .purchase-actions .is-on:hover { background: var(--navy-deep); color: #fff; }
+.admin .purchase-actions .is-danger { color: #9f2d3c; }
+.admin .purchase-actions .is-danger:hover { background: var(--bad-bg); color: #8d2433; }
+.admin .purchase-actions .is-confirm { background: #9f2d3c; color: #fff; }
+.admin .purchase-actions .is-confirm:hover { background: #8d2433; color: #fff; }
+
 /* ---------------------------------------------------------------- Campos */
 .admin .field > input,
 .admin .field > select,

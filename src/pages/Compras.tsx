@@ -754,7 +754,7 @@ function History() {
   }
 
   return (
-    <div className="ledger">
+    <div className="ledger purchase-history">
       <div className="table-wrap">
         <table className="biz-table">
           <thead>
@@ -764,6 +764,7 @@ function History() {
               <th>Detalle</th>
               <th className="num">Total</th>
               <th>Pago</th>
+              <th className="actions">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -791,42 +792,50 @@ function History() {
                       <PurchaseUse purchase={item} />
                     </td>
                     <td className="num">{item.stage ? 'Sin precios' : money(item.total)}</td>
-                    <td>
-                      <div className="pay-pair">
-                        {item.stage === 'borrador' ? (
-                          <Tag tone="warn">Borrador</Tag>
-                        ) : item.stage === 'pedida' ? (
-                          <Tag tone="warn">Por llegar</Tag>
-                        ) : item.stage === 'recibida' ? (
-                          <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
-                        ) : item.terms === 'contado' ? (
-                          <Tag tone="ok">
-                            {item.method} · {item.document}
-                          </Tag>
-                        ) : balance > 0 ? (
-                          <Tag tone="warn">Debe {money(balance)}</Tag>
-                        ) : (
-                          <Tag tone="ok">Crédito pagado</Tag>
-                        )}
+                    <td className="status">
+                      {item.stage === 'borrador' ? (
+                        <Tag tone="warn">Borrador</Tag>
+                      ) : item.stage === 'pedida' ? (
+                        <Tag tone="warn">Por llegar</Tag>
+                      ) : item.stage === 'recibida' ? (
+                        <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
+                      ) : item.terms === 'contado' ? (
+                        <Tag tone="ok">
+                          {item.method} · {item.document}
+                        </Tag>
+                      ) : balance > 0 ? (
+                        <Tag tone="warn">Debe {money(balance)}</Tag>
+                      ) : (
+                        <Tag tone="ok">Crédito pagado</Tag>
+                      )}
+                    </td>
+                    <td className="actions">
+                      <div className="purchase-actions">
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-ghost btn-sm for-pdf"
+                          aria-label={`PDF sin precios de ${item.number}`}
+                          title="PDF sin precios para el proveedor"
                           onClick={() => {
                             void downloadSupplierPdf(state, item)
                               .then(() => setPdfError(''))
                               .catch(() => setPdfError('No se pudo armar el PDF.'))
                           }}
                         >
-                          PDF sin precios
+                          PDF
                         </button>
                         {item.stage ? null : (
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => (priceId === item.id ? setPriceId(null) : openPrice(item))}>
+                          <button
+                            type="button"
+                            className={`btn btn-ghost btn-sm for-price${priceId === item.id ? ' is-on' : ''}`}
+                            onClick={() => (priceId === item.id ? setPriceId(null) : openPrice(item))}
+                          >
                             {priceId === item.id ? 'Cerrar' : 'Precio'}
                           </button>
                         )}
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className={`btn btn-sm for-remove${confirmId === item.id ? ' is-confirm' : ' is-danger'}`}
                           onClick={() => {
                             if (confirmId !== item.id) {
                               setConfirmId(item.id)
@@ -853,7 +862,7 @@ function History() {
                   </tr>
                   {priceId === item.id ? (
                     <tr key={`${item.id}-precio`}>
-                      <td colSpan={5}>
+                      <td colSpan={6}>
                         <form
                           className="purchase-price"
                           onSubmit={(event) => {
