@@ -51,7 +51,7 @@ function isRefund(item: Movement) {
   return item.type === 'egreso' && Boolean(item.reverses && item.saleId)
 }
 
-function denomRows(values: number[], part: Record<string, number> | undefined): FormRow[] {
+function denomRows(values: readonly number[], part: Record<string, number> | undefined): FormRow[] {
   return values.map((value) => {
     const qty = Math.floor(part?.[String(value)] || 0)
     return { label: moneyLabel(value), qty, amount: lineAmount(value, qty) }
