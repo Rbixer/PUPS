@@ -312,6 +312,18 @@ export function CorteCaja() {
                       <span>Ventas</span>
                       <b className="num">{money(row?.ventas ?? 0)}</b>
                     </p>
+                    {row?.otros ? (
+                      <p>
+                        <span>Otros</span>
+                        <b className="num">{money(row.otros)}</b>
+                      </p>
+                    ) : null}
+                    {row?.egresos ? (
+                      <p>
+                        <span>{method === 'Efectivo' ? '− Gastos en efectivo' : '− Salidas'}</span>
+                        <b className="num">{money(row.egresos)}</b>
+                      </p>
+                    ) : null}
                     {refillOf(method) ? (
                       <p>
                         <span>A caja chica</span>
