@@ -460,6 +460,8 @@ type Store = {
   placeSupplierOrder: (input: ops.SupplierOrderInput) => Result<Purchase>
   reopenSupplierOrder: (purchaseId: string) => Result<Purchase>
   receiveSupplierOrder: (purchaseId: string, choices: ops.ReceiveChoice[]) => Result<Purchase>
+  correctPurchasePrices: (purchaseId: string, costs: number[]) => Result<Purchase>
+  cancelPurchase: (purchaseId: string) => Result<Purchase>
   savePayable: (input: Parameters<typeof ops.savePayable>[1]) => Result<Payable>
   payPayable: (input: { payableId: string; amount: number; method: string; date: string }) => Result<Movement>
   saveFixedCost: (item: FixedCost) => Result<FixedCost>
@@ -1045,6 +1047,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       placeSupplierOrder: (input) => run('compras', (current) => ops.placeSupplierOrder(current, input)),
       reopenSupplierOrder: (purchaseId) => run('compras', (current) => ops.reopenSupplierOrder(current, purchaseId)),
       receiveSupplierOrder: (purchaseId, choices) => run('compras', (current) => ops.receiveSupplierOrder(current, purchaseId, choices)),
+      correctPurchasePrices: (purchaseId, costs) => run('compras', (current) => ops.correctPurchasePrices(current, purchaseId, costs)),
+      cancelPurchase: (purchaseId) => run('compras', (current) => ops.cancelPurchase(current, purchaseId)),
       savePayable: (input) => run('por_pagar', (current) => ops.savePayable(current, input)),
       payPayable: (input) => run('por_pagar', (current) => ops.payPayable(current, input)),
       saveFixedCost: (item) => run('gastos', (current) => ops.saveFixedCost(current, item)),

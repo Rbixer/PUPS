@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EXPENSE_METHODS as PAY_METHODS } from '../catalog'
 import { amountOf, Field, Flash, Metrics, Tabs, Tag } from '../components/ui'
@@ -64,7 +64,7 @@ export function Compras() {
           <p className="eyebrow"><Link className="accounting-back" to="/admin/contabilidad">Contabilidad</Link></p>
           <h1>Compras</h1>
           <p className="lede">
-            El pedido se descarga en PDF sin precios para dárselo al proveedor. Si ya se confirmó y la mercadería no ha llegado, Corregir lo devuelve a borrador. Cuando llega, eliges si cada producto es consumible o de la tienda en línea y entra al inventario.
+            El pedido se descarga en PDF sin precios para dárselo al proveedor. Si ya se confirmó y la mercadería no ha llegado, Corregir lo devuelve a borrador. Cuando llega, eliges si cada producto es consumible o de la tienda en línea y entra al inventario. En el historial se corrige el precio de una compra con factura, o se elimina si la caja de ese día sigue abierta y el crédito no tiene pagos. Un pedido que todavía no llega se cancela ahí mismo.
           </p>
         </div>
       </header>
@@ -735,11 +735,24 @@ function PurchaseUse({ purchase }: { purchase: Purchase }) {
 }
 
 function History() {
-  const { state } = useStore()
+  const { state, correctPurchasePrices, cancelPurchase } = useStore()
   const [pdfError, setPdfError] = useState('')
+  const [priceId, setPriceId] = useState<string | null>(null)
+  const [costs, setCosts] = useState<string[]>([])
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const purchases = state.purchases ?? []
   const payables = new Map((state.payables ?? []).map((item) => [item.id, item]))
   if (purchases.length === 0) return <p className="empty">Todavía no hay compras registradas.</p>
+
+  function openPrice(item: Purchase) {
+    setPriceId(item.id)
+    setCosts(item.lines.map((line) => String(line.cost)))
+    setConfirmId(null)
+    setError('')
+  }
+
   return (
     <div className="ledger">
       <div className="table-wrap">
@@ -757,62 +770,131 @@ function History() {
             {purchases.map((item) => {
               const payable = item.payableId ? payables.get(item.payableId) : undefined
               const balance = payable ? payableBalance(payable) : 0
+              const pendingOrder = item.stage === 'borrador' || item.stage === 'pedida'
               return (
-                <tr key={item.id}>
-                  <td>
-                    <strong>{item.number}</strong>
-                    <small>
-                      {longDate(item.date)}
-                      {item.invoice ? ` · Fact. ${item.invoice}` : ''}
-                    </small>
-                  </td>
-                  <td>{item.supplierName}</td>
-                  <td>
-                    <small>
-                      {item.lines
-                        .map((line) => (item.stage ? `${line.qty}× ${line.description}` : `${line.qty}× ${line.description} (${money(line.cost)})`))
-                        .join(', ')}
-                    </small>
-                    <PurchaseUse purchase={item} />
-                  </td>
-                  <td className="num">{item.stage ? 'Sin precios' : money(item.total)}</td>
-                  <td>
-                    <div className="pay-pair">
-                      {item.stage === 'borrador' ? (
-                        <Tag tone="warn">Borrador</Tag>
-                      ) : item.stage === 'pedida' ? (
-                        <Tag tone="warn">Por llegar</Tag>
-                      ) : item.stage === 'recibida' ? (
-                        <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
-                      ) : item.terms === 'contado' ? (
-                        <Tag tone="ok">
-                          {item.method} · {item.document}
-                        </Tag>
-                      ) : balance > 0 ? (
-                        <Tag tone="warn">Debe {money(balance)}</Tag>
-                      ) : (
-                        <Tag tone="ok">Crédito pagado</Tag>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          void downloadSupplierPdf(state, item)
-                            .then(() => setPdfError(''))
-                            .catch(() => setPdfError('No se pudo armar el PDF.'))
-                        }}
-                      >
-                        PDF sin precios
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                <Fragment key={item.id}>
+                  <tr>
+                    <td>
+                      <strong>{item.number}</strong>
+                      <small>
+                        {longDate(item.date)}
+                        {item.invoice ? ` · Fact. ${item.invoice}` : ''}
+                      </small>
+                    </td>
+                    <td>{item.supplierName}</td>
+                    <td>
+                      <small>
+                        {item.lines
+                          .map((line) => (item.stage ? `${line.qty}× ${line.description}` : `${line.qty}× ${line.description} (${money(line.cost)})`))
+                          .join(', ')}
+                      </small>
+                      <PurchaseUse purchase={item} />
+                    </td>
+                    <td className="num">{item.stage ? 'Sin precios' : money(item.total)}</td>
+                    <td>
+                      <div className="pay-pair">
+                        {item.stage === 'borrador' ? (
+                          <Tag tone="warn">Borrador</Tag>
+                        ) : item.stage === 'pedida' ? (
+                          <Tag tone="warn">Por llegar</Tag>
+                        ) : item.stage === 'recibida' ? (
+                          <Tag tone="ok">En inventario{item.receivedOn ? ` · ${longDate(item.receivedOn)}` : ''}</Tag>
+                        ) : item.terms === 'contado' ? (
+                          <Tag tone="ok">
+                            {item.method} · {item.document}
+                          </Tag>
+                        ) : balance > 0 ? (
+                          <Tag tone="warn">Debe {money(balance)}</Tag>
+                        ) : (
+                          <Tag tone="ok">Crédito pagado</Tag>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            void downloadSupplierPdf(state, item)
+                              .then(() => setPdfError(''))
+                              .catch(() => setPdfError('No se pudo armar el PDF.'))
+                          }}
+                        >
+                          PDF sin precios
+                        </button>
+                        {item.stage ? null : (
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => (priceId === item.id ? setPriceId(null) : openPrice(item))}>
+                            {priceId === item.id ? 'Cerrar' : 'Precio'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            if (confirmId !== item.id) {
+                              setConfirmId(item.id)
+                              setError('')
+                              setNotice('')
+                              return
+                            }
+                            const result = cancelPurchase(item.id)
+                            setConfirmId(null)
+                            if (!result.ok) {
+                              setNotice('')
+                              setError(result.error)
+                              return
+                            }
+                            setPriceId(null)
+                            setError('')
+                            setNotice(pendingOrder ? `${item.number} se canceló. No había entrado mercadería.` : `${item.number} se eliminó. La existencia volvió atrás.`)
+                          }}
+                        >
+                          {confirmId === item.id ? 'Confirmar' : pendingOrder ? 'Cancelar' : 'Eliminar'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {priceId === item.id ? (
+                    <tr key={`${item.id}-precio`}>
+                      <td colSpan={5}>
+                        <form
+                          className="purchase-price"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            const result = correctPurchasePrices(item.id, costs.map((value) => amountOf(value)))
+                            if (!result.ok) {
+                              setNotice('')
+                              setError(result.error)
+                              return
+                            }
+                            setError('')
+                            setNotice(`${item.number} quedó en ${money(result.value.total)}.`)
+                            setPriceId(null)
+                          }}
+                        >
+                          {item.lines.map((line, index) => (
+                            <Field key={`${item.id}-${index}`} label={`${line.qty}× ${line.description}`}>
+                              <input
+                                className="num"
+                                inputMode="decimal"
+                                aria-label={`Costo de ${line.description}`}
+                                value={costs[index] ?? ''}
+                                onChange={(event) => setCosts((current) => current.map((value, at) => (at === index ? event.target.value : value)))}
+                              />
+                            </Field>
+                          ))}
+                          <button type="submit" className="btn btn-primary btn-sm">
+                            Guardar precio
+                          </button>
+                        </form>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               )
             })}
           </tbody>
         </table>
       </div>
-      <Flash error={pdfError} />
+      <p className="hint">Precio cambia el costo de una compra con factura. Eliminar la quita si ese día de caja sigue abierto y, si fue al crédito, si todavía no tiene abonos. Cancelar quita un pedido que aún no llega.</p>
+      <Flash error={error || pdfError} notice={notice} />
     </div>
   )
 }

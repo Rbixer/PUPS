@@ -1067,6 +1067,142 @@ export function receiveSupplierOrder(state: AppState, purchaseId: string, choice
   return { ok: true, value: next, patch }
 }
 
+function netUnit(purchase: Purchase, cost: number) {
+  return round2(purchase.withTax ? cost / (1 + IVA_RATE) : cost)
+}
+
+/** Ajusta el costo del kárdex y, si esa compra sigue siendo el último movimiento, el costo promedio. */
+function retouchPurchaseCost(products: CatalogItem[], moves: StockMove[], purchase: Purchase, lines: PurchaseLine[]) {
+  const indexes = new Map<string, number[]>()
+  lines.forEach((line, index) => {
+    if (!line.productId) return
+    const list = indexes.get(line.productId) ?? []
+    list.push(index)
+    indexes.set(line.productId, list)
+  })
+  for (const [productId, lineIndexes] of indexes) {
+    const item = products.find((product) => product.id === productId)
+    const own = moves.filter((move) => move.productId === productId && move.reference === purchase.number && move.kind === 'compra')
+    if (!item || own.length === 0) continue
+    const tail = item.stock === own[own.length - 1].balance
+    let qty = own[0].balance - own[0].qty
+    let cost = own[0].costBefore
+    own.forEach((move, at) => {
+      const line = lines[lineIndexes[at] ?? -1]
+      if (!line) return
+      const unit = netUnit(purchase, line.cost)
+      move.unitCost = unit
+      if (!tail) return
+      const nextQty = qty + line.qty
+      cost = round2(nextQty > 0 ? (qty * (cost ?? unit) + line.qty * unit) / nextQty : unit)
+      qty = nextQty
+    })
+    if (tail && cost !== undefined) item.cost = cost
+  }
+}
+
+/** Costo que tenía el producto antes de esta compra, si nadie movió la existencia después. */
+function costBeforePurchase(product: CatalogItem, moves: StockMove[], purchase: Purchase) {
+  const own = moves.filter((move) => move.productId === product.id && move.reference === purchase.number && move.kind === 'compra')
+  if (own.length === 0 || product.stock !== own[own.length - 1].balance) return undefined
+  return own[0].costBefore
+}
+
+/**
+ * Corrige el costo de una compra con factura. El pedido sin precios se corrige en Pedido.
+ * No toca un pago de un día ya cerrado, ni deja la deuda por debajo de lo ya pagado.
+ */
+export function correctPurchasePrices(state: AppState, purchaseId: string, costs: number[]): Op<Purchase> {
+  const purchase = (state.purchases ?? []).find((item) => item.id === purchaseId)
+  if (!purchase) return fail('Esa compra ya no está.')
+  if (purchase.stage) return fail('Un pedido no lleva precios. Se corrige en Pedido, o se cancela si ya no va.')
+  if (costs.length !== purchase.lines.length) return fail('Falta el costo de una línea.')
+  const lines = purchase.lines.map((line, index) => ({ ...line, cost: round2(costs[index]) }))
+  if (lines.some((line) => !Number.isFinite(line.cost) || line.cost < 0)) return fail('Revisa los costos de la compra.')
+  const total = round2(lines.reduce((sum, line) => sum + line.qty * line.cost, 0))
+  if (total <= 0) return fail('La compra debe ser mayor a cero.')
+  if (total === round2(purchase.total) && lines.every((line, index) => line.cost === round2(purchase.lines[index].cost))) {
+    return fail('El precio es el mismo.')
+  }
+
+  const patch: Partial<AppState> = {}
+  if (purchase.terms === 'contado') {
+    const movement = state.movements.find((item) => item.purchaseId === purchase.id && item.type === 'egreso' && !item.reverses)
+    if (!movement) return fail('No está el pago de esa compra.')
+    if (closedOn(state, movement.date)) return fail('La caja de ese día ya se cerró. El pago no se puede cambiar.')
+    if (movement.method === PETTY_CASH && total > movement.amount) {
+      const short = pettyShort(state.movements, movement.method, round2(total - movement.amount))
+      if (short) return fail(short)
+    }
+    const notes = [purchase.invoice ? `Factura ${purchase.invoice}` : '', ...lines.map((line) => `· ${line.description} × ${line.qty}`)].filter(Boolean).join('\n')
+    patch.movements = state.movements.map((item) => (item.id === movement.id ? { ...item, amount: total, notes } : item))
+  } else {
+    const payable = (state.payables ?? []).find((item) => item.id === purchase.payableId)
+    if (!payable) return fail('No está la deuda de esa compra.')
+    const paid = round2(payable.payments.reduce((sum, item) => sum + item.amount, 0))
+    if (total < paid) return fail(`Ya se pagaron ${money(paid)}. El total no puede quedar por debajo.`)
+    patch.payables = (state.payables ?? []).map((item) => (item.id === payable.id ? { ...item, amount: total } : item))
+  }
+
+  const products = (state.products ?? []).map((item) => ({ ...item }))
+  const stockMoves = (state.stockMoves ?? []).map((item) => ({ ...item }))
+  retouchPurchaseCost(products, stockMoves, purchase, lines)
+  const next: Purchase = { ...purchase, lines, total }
+  patch.products = products
+  patch.stockMoves = stockMoves
+  patch.purchases = (state.purchases ?? []).map((item) => (item.id === next.id ? next : item))
+  return { ok: true, value: next, patch }
+}
+
+/** Quita una compra o cancela un pedido. Revierte la existencia y el pago solo si el día sigue abierto y la deuda no tiene abonos. */
+export function cancelPurchase(state: AppState, purchaseId: string): Op<Purchase> {
+  const purchase = (state.purchases ?? []).find((item) => item.id === purchaseId)
+  if (!purchase) return fail('Esa compra ya no está.')
+  const purchases = (state.purchases ?? []).filter((item) => item.id !== purchase.id)
+  if (purchase.stage === 'borrador' || purchase.stage === 'pedida') {
+    return { ok: true, value: purchase, patch: { purchases } }
+  }
+
+  if (!purchase.stage && purchase.terms === 'contado') {
+    const movement = state.movements.find((item) => item.purchaseId === purchase.id && item.type === 'egreso' && !item.reverses)
+    if (!movement) return fail('No está el pago de esa compra.')
+    if (closedOn(state, movement.date)) return fail('La caja de ese día ya se cerró. Esa compra no se puede eliminar.')
+  }
+  if (!purchase.stage && purchase.terms === 'credito') {
+    const payable = (state.payables ?? []).find((item) => item.id === purchase.payableId)
+    if (!payable) return fail('No está la deuda de esa compra.')
+    if (payable.payments.length > 0) return fail('Esa compra ya tiene pagos. No se puede eliminar.')
+  }
+
+  const products = (state.products ?? []).map((item) => ({ ...item }))
+  const needed = new Map<string, { qty: number; name: string }>()
+  for (const line of purchase.lines) {
+    if (!line.productId || line.qty <= 0) continue
+    const current = needed.get(line.productId) ?? { qty: 0, name: line.description }
+    current.qty += line.qty
+    needed.set(line.productId, current)
+  }
+  const reversals: StockMove[] = []
+  for (const [productId, need] of needed) {
+    const item = products.find((product) => product.id === productId)
+    if (!item || item.stock < need.qty) return fail(`Ya no hay suficiente existencia de ${need.name} para eliminar la compra.`)
+    const restore = costBeforePurchase(item, state.stockMoves ?? [], purchase)
+    const move = shift(products, productId, -need.qty, 'anulación', purchase.number, 'Compra cancelada', isoDate())
+    if (!move) return fail(`No se pudo sacar ${need.name} del inventario.`)
+    if (restore !== undefined) item.cost = restore
+    reversals.push(move)
+  }
+
+  const patch: Partial<AppState> = {
+    purchases,
+    products,
+    stockMoves: [...reversals, ...(state.stockMoves ?? [])],
+  }
+  if (!purchase.stage && purchase.terms === 'contado') patch.movements = state.movements.filter((item) => item.purchaseId !== purchase.id)
+  if (!purchase.stage && purchase.terms === 'credito') patch.payables = (state.payables ?? []).filter((item) => item.id !== purchase.payableId)
+  return { ok: true, value: purchase, patch }
+}
+
 export type PurchaseSplit = { venta: number; insumo: number; gasto: number }
 
 /** Lo comprado para vender, lo que se usa en los servicios y lo que no entra a inventario. Compras viejas toman el tipo actual del producto. */
@@ -1614,6 +1750,135 @@ export function closeCash(
   }
 }
 
+function sameExcept<T extends { id: string }>(before: T[], after: T[], removedId?: string) {
+  const expected = removedId ? before.filter((item) => item.id !== removedId) : before
+  return JSON.stringify(expected) === JSON.stringify(after)
+}
+
+function stockShiftOk(before: AppState, after: AppState, purchase: Purchase) {
+  const delta = new Map<string, number>()
+  for (const line of purchase.lines) {
+    if (!line.productId || line.qty <= 0) continue
+    delta.set(line.productId, (delta.get(line.productId) ?? 0) + line.qty)
+  }
+  const prior = before.products ?? []
+  const next = after.products ?? []
+  if (prior.length !== next.length) return false
+  for (let index = 0; index < prior.length; index += 1) {
+    if (prior[index].id !== next[index].id) return false
+    const { stock: beforeStock, cost: beforeCost, ...beforeRest } = prior[index]
+    const { stock: afterStock, cost: afterCost, ...afterRest } = next[index]
+    if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) return false
+    const qty = delta.get(prior[index].id) ?? 0
+    if (afterStock !== beforeStock - qty) return false
+    const restore = qty > 0 ? costBeforePurchase(prior[index], before.stockMoves ?? [], purchase) : undefined
+    if ((restore ?? beforeCost) !== afterCost) return false
+  }
+  const previous = before.stockMoves ?? []
+  const added = (after.stockMoves ?? []).filter((move) => !previous.some((item) => item.id === move.id))
+  const kept = (after.stockMoves ?? []).filter((move) => previous.some((item) => item.id === move.id))
+  if (JSON.stringify(kept) !== JSON.stringify(previous)) return false
+  if (added.length !== delta.size) return false
+  for (const move of added) {
+    if (move.kind !== 'anulación' || move.reference !== purchase.number || move.qty !== -(delta.get(move.productId) ?? NaN)) return false
+  }
+  return true
+}
+
+function purchaseRemovalOk(before: AppState, after: AppState, purchase: Purchase) {
+  if (purchase.stage === 'borrador' || purchase.stage === 'pedida') {
+    return (
+      !before.movements.some((item) => item.purchaseId === purchase.id) &&
+      JSON.stringify(before.movements) === JSON.stringify(after.movements) &&
+      JSON.stringify(before.payables ?? []) === JSON.stringify(after.payables ?? []) &&
+      JSON.stringify(before.stockMoves ?? []) === JSON.stringify(after.stockMoves ?? []) &&
+      JSON.stringify(before.products ?? []) === JSON.stringify(after.products ?? [])
+    )
+  }
+  if (purchase.stage === 'recibida') {
+    return (
+      JSON.stringify(before.movements) === JSON.stringify(after.movements) &&
+      JSON.stringify(before.payables ?? []) === JSON.stringify(after.payables ?? []) &&
+      stockShiftOk(before, after, purchase)
+    )
+  }
+  if (purchase.stage) return false
+  if (purchase.terms === 'contado') {
+    const movement = before.movements.find((item) => item.purchaseId === purchase.id && item.type === 'egreso' && !item.reverses)
+    if (!movement || closedOn(before, movement.date)) return false
+    if (!sameExcept(before.movements, after.movements, movement.id)) return false
+    if (JSON.stringify(before.payables ?? []) !== JSON.stringify(after.payables ?? [])) return false
+  } else {
+    const payable = (before.payables ?? []).find((item) => item.id === purchase.payableId)
+    if (!payable || payable.payments.length > 0) return false
+    if (JSON.stringify(before.movements) !== JSON.stringify(after.movements)) return false
+    if (!sameExcept(before.payables ?? [], after.payables ?? [], payable.id)) return false
+  }
+  return stockShiftOk(before, after, purchase)
+}
+
+function purchasePriceOk(before: AppState, after: AppState, prev: Purchase, next: Purchase) {
+  if (prev.stage || next.stage) return false
+  if (prev.number !== next.number || prev.date !== next.date || (prev.supplierId ?? '') !== (next.supplierId ?? '')) return false
+  if (prev.supplierName !== next.supplierName || prev.invoice !== next.invoice || prev.withTax !== next.withTax) return false
+  if (prev.terms !== next.terms || (prev.method ?? '') !== (next.method ?? '') || (prev.payableId ?? '') !== (next.payableId ?? '')) return false
+  if ((prev.document ?? '') !== (next.document ?? '') || prev.notes !== next.notes) return false
+  if (prev.lines.length !== next.lines.length) return false
+  for (let index = 0; index < prev.lines.length; index += 1) {
+    const beforeLine = prev.lines[index]
+    const afterLine = next.lines[index]
+    if ((beforeLine.productId ?? '') !== (afterLine.productId ?? '') || beforeLine.description !== afterLine.description) return false
+    if (beforeLine.qty !== afterLine.qty || (beforeLine.use ?? '') !== (afterLine.use ?? '')) return false
+    if (!Number.isFinite(afterLine.cost) || afterLine.cost < 0) return false
+  }
+  const total = round2(next.lines.reduce((sum, line) => sum + line.qty * line.cost, 0))
+  if (total <= 0 || round2(next.total) !== total) return false
+  if (next.terms === 'contado') {
+    const movement = before.movements.find((item) => item.purchaseId === prev.id && item.type === 'egreso' && !item.reverses)
+    if (!movement) return false
+    if (before.movements.length !== after.movements.length) return false
+    for (let index = 0; index < before.movements.length; index += 1) {
+      const prior = before.movements[index]
+      const item = after.movements[index]
+      if (prior.id !== item.id) return false
+      if (prior.id !== movement.id) {
+        if (JSON.stringify(prior) !== JSON.stringify(item)) return false
+        continue
+      }
+      const { amount: beforeAmount, notes: _beforeNotes, ...beforeRest } = prior
+      const { amount: afterAmount, notes: _afterNotes, ...afterRest } = item
+      if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) return false
+      if (round2(afterAmount) !== total) return false
+      if (round2(beforeAmount) !== round2(afterAmount) && closedOn(before, prior.date)) return false
+    }
+    if (JSON.stringify(before.payables ?? []) !== JSON.stringify(after.payables ?? [])) return false
+  } else {
+    const payable = (before.payables ?? []).find((item) => item.id === prev.payableId)
+    if (!payable || JSON.stringify(before.movements) !== JSON.stringify(after.movements)) return false
+    if ((before.payables ?? []).length !== (after.payables ?? []).length) return false
+    for (let index = 0; index < (before.payables ?? []).length; index += 1) {
+      const prior = before.payables![index]
+      const item = after.payables![index]
+      if (prior.id !== item.id) return false
+      if (prior.id !== payable.id) {
+        if (JSON.stringify(prior) !== JSON.stringify(item)) return false
+        continue
+      }
+      const paid = round2(prior.payments.reduce((sum, payment) => sum + payment.amount, 0))
+      if (total < paid || JSON.stringify(prior.payments) !== JSON.stringify(item.payments)) return false
+      const { amount: _beforeAmount, ...beforeRest } = prior
+      const { amount: afterAmount, ...afterRest } = item
+      if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest) || round2(afterAmount) !== total) return false
+    }
+  }
+  const products = (before.products ?? []).map((item) => ({ ...item }))
+  const moves = (before.stockMoves ?? []).map((item) => ({ ...item }))
+  retouchPurchaseCost(products, moves, prev, next.lines)
+  if (JSON.stringify(products) !== JSON.stringify(after.products ?? [])) return false
+  if (JSON.stringify(moves) !== JSON.stringify(after.stockMoves ?? [])) return false
+  return true
+}
+
 function purchaseLocked(item: Purchase) {
   return JSON.stringify({
     number: item.number,
@@ -1721,7 +1986,10 @@ export function auditIncoming(
   }
   for (const prev of before.purchases ?? []) {
     const next = (after.purchases ?? []).find((item) => item.id === prev.id)
-    if (!next) return 'Una compra registrada no se puede borrar.'
+    if (!next) {
+      if (!purchaseRemovalOk(before, after, prev)) return 'Una compra registrada no se puede borrar.'
+      continue
+    }
     if (prev.stage === 'borrador' || prev.stage === 'pedida') {
       if (next.number !== prev.number) return 'El número del pedido no se puede cambiar.'
       if (next.stage !== 'borrador' && next.stage !== 'pedida' && next.stage !== 'recibida') return 'Ese pedido ya no se puede corregir.'
@@ -1729,6 +1997,7 @@ export function auditIncoming(
       continue
     }
     if (purchaseLocked(prev) !== purchaseLocked(next)) {
+      if (purchasePriceOk(before, after, prev, next)) continue
       return prev.stage === 'recibida'
         ? 'La mercadería ya entró al inventario. Ese pedido ya no se puede corregir.'
         : 'Una compra con factura no se puede modificar.'

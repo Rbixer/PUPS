@@ -80,6 +80,9 @@
 .biz-table td small { display: block; color: var(--muted); font-size: 12px; }
 .biz-table input { width: 100%; min-width: 72px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: right; }
 .biz-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.purchase-price { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; padding: 4px 0 8px; }
+.purchase-price .field { min-width: 160px; flex: 1; }
+.purchase-price .btn { align-self: end; }
 .biz-table select { min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; font-size: 0.86rem; }
 .biz-table button.linkish { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .biz-table button.linkish:hover { text-decoration: underline; }
