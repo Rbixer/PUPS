@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { buildChimeWav, buildSilentWav, onIncoming } from '../chime'
+import { enableWhatsAppPush } from '../pushClient'
 
 function wavUrl(bytes: Uint8Array) {
   const copy = new ArrayBuffer(bytes.byteLength)
@@ -16,6 +17,11 @@ export function MessageChime() {
   const [silent] = useState(() => wavUrl(buildSilentWav()))
   const [note, setNote] = useState('')
   const [toast, setToast] = useState('')
+
+  useEffect(() => {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
+    void enableWhatsAppPush(false)
+  }, [])
 
   useEffect(() => {
     const bell = chime.current

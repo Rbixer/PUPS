@@ -4,6 +4,7 @@ import { EmojiPicker } from '../components/EmojiPicker'
 import { Field, Flash } from '../components/ui'
 import { Linkified, MediaView } from '../components/WaMedia'
 import { MEDIA_LABEL, digits, formatName, samePhone } from '../format'
+import { disableWhatsAppPush, enableWhatsAppPush, type PushStatus } from '../pushClient'
 import { useStore } from '../store'
 import type { WaDelivery } from '../types'
 
@@ -240,7 +241,10 @@ export function WhatsApp() {
           <h1>WhatsApp</h1>
           <p className="lede">El chat de la cuenta del negocio vive aquí. Los mensajes entran y salen por WhatsApp Cloud API.</p>
         </div>
-        <span className={apiReady ? 'pill pill-completada' : 'pill pill-pendiente'}>{apiReady ? 'API conectada' : 'API sin configurar'}</span>
+        <div className="wa-head-actions">
+          <PushAlerts />
+          <span className={apiReady ? 'pill pill-completada' : 'pill pill-pendiente'}>{apiReady ? 'API conectada' : 'API sin configurar'}</span>
+        </div>
       </header>
 
       <details
@@ -474,5 +478,56 @@ export function WhatsApp() {
         )}
       </div>
     </section>
+  )
+}
+
+function PushAlerts() {
+  const [status, setStatus] = useState<PushStatus | 'checking'>('checking')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    void enableWhatsAppPush(false).then((next) => {
+      if (live) setStatus(next)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  if (status === 'checking' || status === 'unsupported') return null
+
+  async function activate() {
+    setBusy(true)
+    setStatus(await enableWhatsAppPush(true))
+    setBusy(false)
+  }
+
+  async function remove() {
+    setBusy(true)
+    await disableWhatsAppPush()
+    setStatus('off')
+    setBusy(false)
+  }
+
+  return (
+    <div className="wa-head-actions">
+      {status === 'on' ? (
+        <>
+          <span className="pill pill-completada">Avisos activos</span>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void remove()}>
+            Quitar avisos
+          </button>
+        </>
+      ) : null}
+      {status === 'off' ? (
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void activate()}>
+          {busy ? 'Activando…' : 'Activar avisos'}
+        </button>
+      ) : null}
+      {status === 'denied' ? <p className="hint wa-push-note">Este teléfono bloqueó los avisos. Actívalos en la configuración del navegador.</p> : null}
+      {status === 'install' ? <p className="hint wa-push-note">En el iPhone, agrega PUP'S a la pantalla de inicio y ábrela desde ese ícono.</p> : null}
+      {status === 'pending' ? <p className="hint wa-push-note">Recarga la página. Los avisos se activan en la app instalada.</p> : null}
+    </div>
   )
 }

@@ -1289,6 +1289,8 @@ body:has(.install-banner) .wa-float { display: none; }
   background: white;
 }
 .chime-audio { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.wa-head-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.wa-push-note { margin: 0; max-width: 32ch; text-align: right; }
 .wa-toast {
   position: fixed;
   right: max(16px, env(safe-area-inset-right));

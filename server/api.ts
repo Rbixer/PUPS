@@ -2,7 +2,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
-import { allows, settingAllowed } from '../src/access'
+import { allows, allowsAny, settingAllowed } from '../src/access'
 import { BOOKABLE_SERVICES } from '../src/catalog'
 import { isoDate, longDate, MEDIA_LABEL, newId, normalizePhone, publicSiteContent } from '../src/format'
 import { auditIncoming, closedOn, nextFolio, placeOrder, withCounters } from '../src/ops'
@@ -29,6 +29,7 @@ import {
   waStatus,
   withinServiceWindow,
 } from './whatsapp'
+import { createPushStore, notifyWhatsApp, readDeviceSubscription } from './push'
 
 type Session = { userId: string; expires: number; remember: boolean }
 type Auth = { passwords: Record<string, string>; sessions: Record<string, Session>; mustChange?: Record<string, true> }
@@ -315,6 +316,7 @@ export function createApi(dataDir = path.resolve('data')) {
   const authFile = path.join(dataDir, 'auth.json')
   const mediaDir = path.join(dataDir, 'media')
   const backupDir = path.join(dataDir, 'respaldos')
+  const push = createPushStore(path.join(dataDir, 'push.json'))
   const locks = new Map<string, Lock>()
   const publicHits = new Map<string, number[]>()
   let cached: { state: AppState; mtime: number } | null = null
@@ -334,8 +336,14 @@ export function createApi(dataDir = path.resolve('data')) {
     if (!fs.existsSync(stateFile)) return
     const day = isoDate()
     const target = path.join(backupDir, `pups-${day}.json`)
-    if (fs.existsSync(target)) return
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 })
+    const pushFile = path.join(dataDir, 'push.json')
+    const pushCopy = path.join(backupDir, `push-${day}.json`)
+    if (fs.existsSync(pushFile) && !fs.existsSync(pushCopy)) {
+      fs.copyFileSync(pushFile, pushCopy)
+      fs.chmodSync(pushCopy, 0o600)
+    }
+    if (fs.existsSync(target)) return
     fs.copyFileSync(stateFile, target)
     fs.chmodSync(target, 0o600)
     if (fs.existsSync(authFile)) {
@@ -351,6 +359,7 @@ export function createApi(dataDir = path.resolve('data')) {
     for (const name of old) {
       fs.rmSync(path.join(backupDir, name), { force: true })
       fs.rmSync(path.join(backupDir, name.replace('pups-', 'auth-')), { force: true })
+      fs.rmSync(path.join(backupDir, name.replace('pups-', 'push-')), { force: true })
     }
   }
 
@@ -933,8 +942,33 @@ export function createApi(dataDir = path.resolve('data')) {
       if (payload === undefined) throw new HttpError(400, 'La solicitud no es válida.')
       const current = readState()
       const merged = applyWebhook(current, payload as Parameters<typeof applyWebhook>[1])
-      if (merged !== current) commit(merged, current)
+      if (merged !== current) {
+        commit(merged, current)
+        void notifyWhatsApp(push, current, merged).catch(() => {
+          console.error('[push] no se pudo avisar')
+        })
+      }
       return send(response, 200, { ok: true })
+    }
+    if (at === '/api/push/vapid' && method === 'GET') {
+      const { user } = requireUser(request)
+      if (!allowsAny(user, ['whatsapp', 'whatsapp_enviar'])) throw new HttpError(403, 'No tienes permiso para los avisos de WhatsApp.')
+      return send(response, 200, { publicKey: push.publicKey() })
+    }
+    if (at === '/api/push/subscribe' && method === 'POST') {
+      const { user } = requireUser(request)
+      if (!allowsAny(user, ['whatsapp', 'whatsapp_enviar'])) throw new HttpError(403, 'No tienes permiso para los avisos de WhatsApp.')
+      const device = readDeviceSubscription(await readJsonBody(request, PUBLIC_LIMIT))
+      if (!device) throw new HttpError(400, 'Este teléfono no se pudo registrar para avisos.')
+      push.subscribe(user.id, device)
+      return send(response, 204)
+    }
+    if (at === '/api/push/unsubscribe' && method === 'POST') {
+      const { user } = requireUser(request)
+      const body = await readJsonBody<{ endpoint?: string }>(request, PUBLIC_LIMIT)
+      const endpoint = typeof body.endpoint === 'string' ? body.endpoint : ''
+      if (endpoint) push.unsubscribe(user.id, endpoint)
+      return send(response, 204)
     }
     if (at === '/api/whatsapp/image' && method === 'POST') {
       const { user, state: current } = requireUser(request)
