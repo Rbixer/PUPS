@@ -1356,11 +1356,21 @@ export const COINS = [1, 0.5, 0.25, 0.1, 0.05] as const
 
 export const emptyCount = (): CashCount => ({ bills: {}, coins: {} })
 
+/** Centavos enteros de una fila: la cantidad por el valor de ese billete o moneda. */
+export function lineCents(value: number, qty: number) {
+  return Math.round(Number(value) * 100) * Math.max(0, Math.floor(Number(qty) || 0))
+}
+
+export function lineAmount(value: number, qty: number) {
+  return lineCents(value, qty) / 100
+}
+
 export function countTotals(count?: CashCount) {
-  const sum = (part: Record<string, number> | undefined) => round2(Object.entries(part ?? {}).reduce((total, [value, qty]) => total + Number(value) * (qty || 0), 0))
-  const bills = sum(count?.bills)
-  const coins = sum(count?.coins)
-  return { bills, coins, total: round2(bills + coins) }
+  const centsOf = (part: Record<string, number> | undefined) =>
+    Object.entries(part ?? {}).reduce((total, [value, qty]) => total + lineCents(Number(value), qty), 0)
+  const bills = centsOf(count?.bills)
+  const coins = centsOf(count?.coins)
+  return { bills: bills / 100, coins: coins / 100, total: (bills + coins) / 100 }
 }
 
 /** Corte anterior al día, el primer día que cubre el siguiente y con cuánto efectivo arranca. */
@@ -1423,6 +1433,29 @@ export function cashSummary(
     pending: round2(pending),
     split: cashSplit(today),
     movements: today,
+  }
+}
+
+/**
+ * Lo que va en cada boleta. Lo cobrado en efectivo baja por los gastos y los depósitos
+ * que ya salieron de la gaveta. El fondo con el que empezó el corte se queda en caja.
+ */
+export function depositSuggestion(
+  summary: { opening: number; expected: number },
+  parts: { servicios: number; ventas: number },
+) {
+  const servicios = Math.max(0, Math.round(parts.servicios * 100))
+  const ventas = Math.max(0, Math.round(parts.ventas * 100))
+  const room = Math.max(0, Math.round((summary.expected - summary.opening) * 100))
+  const target = Math.min(servicios + ventas, room)
+  let cut = servicios + ventas - target
+  const fromServicios = Math.min(servicios, cut)
+  cut -= fromServicios
+  const fromVentas = Math.min(ventas, cut)
+  return {
+    servicios: (servicios - fromServicios) / 100,
+    ventas: (ventas - fromVentas) / 100,
+    withheld: (fromServicios + fromVentas) / 100,
   }
 }
 

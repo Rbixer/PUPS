@@ -351,10 +351,18 @@
 .step-title { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; font-size: 1rem; }
 .step-title b { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-2); font-size: 0.85rem; }
 .step-title small { color: var(--muted); font-weight: 500; font-size: 0.8rem; }
-.count-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.count-table { border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.count-grid { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.count-table { width: max-content; max-width: 100%; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.count-table .biz-table { width: auto; }
+.count-table .biz-table th:nth-child(1),
+.count-table .biz-table td:nth-child(1) { width: 5.4rem; }
+.count-table .biz-table th:nth-child(2),
+.count-table .biz-table td:nth-child(2) { width: 6.6rem; }
+.count-table .biz-table th:nth-child(3),
+.count-table .biz-table td:nth-child(3) { width: 7.2rem; }
 .count-table .biz-table td { height: 42px; }
-.count-table .biz-table input { max-width: 90px; }
+.count-table tr[aria-hidden='true'] td { border-bottom-color: transparent; }
+.count-table .biz-table input { width: 5.2rem; max-width: 100%; min-width: 0; }
 .count-total { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .count-total > div { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--app-bg); }
 .count-total span { color: var(--muted); font-size: 0.78rem; }

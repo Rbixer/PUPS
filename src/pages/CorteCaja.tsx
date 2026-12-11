@@ -14,7 +14,9 @@ import {
   cashSummary,
   COINS,
   countTotals,
+  depositSuggestion,
   isBankRefill,
+  lineAmount,
   methodBreakdown,
   round2,
   sinceDeposit,
@@ -40,7 +42,7 @@ function range(from: string, to: string) {
   return from === to ? longDate(to) : `${longDate(from)} al ${longDate(to)}`
 }
 
-const denomination = (value: number) => (value >= 1 ? `Q${value}` : `${Math.round(value * 100)}¢`)
+const denomination = (value: number) => (value >= 1 ? `Q${value}` : `Q${value.toFixed(2)}`)
 
 const KINDS: { kind: DepositKind; label: string }[] = [
   { kind: 'servicios', label: 'Servicios' },
@@ -107,7 +109,12 @@ export function CorteCaja() {
         .filter((item) => isBankRefill(item) && canonicalMethod(item.method) === method)
         .reduce((sum, item) => sum + item.amount, 0),
     )
+  const proposal = depositSuggestion(summary, cashParts)
   const suggested: Record<DepositKind, number> = {
+    servicios: proposal.servicios,
+    ventas: proposal.ventas,
+  }
+  const collected: Record<DepositKind, number> = {
     servicios: cashParts.servicios,
     ventas: cashParts.ventas,
   }
@@ -121,7 +128,8 @@ export function CorteCaja() {
   }
   const noAccounts = !(state.settings.bankAccounts ?? []).some((item) => item.active)
   const deposit = round2(slipAmount('servicios') + slipAmount('ventas'))
-  const stays = round2(totals.total - deposit)
+  const inDrawer = touched ? totals.total : summary.expected
+  const stays = round2(inDrawer - deposit)
 
   function patchSlip(kind: DepositKind, patch: Partial<SlipDraft>) {
     setSlips((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }))
@@ -150,8 +158,11 @@ export function CorteCaja() {
 
   const pending = (() => {
     if (outOfOrder) return 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.'
+    if (deposit > round2(inDrawer)) {
+      return `Las boletas suman ${money(deposit)} y en la gaveta ${touched ? 'hay' : 'deben haber'} ${money(inDrawer)}. No se deposita más de lo que hay: lo que ya salió en gastos o depósitos no va en la boleta.`
+    }
     if (!touched && (summary.expected > 0 || deposit > 0)) {
-      return `Cuenta el efectivo de la gaveta. Deben ser ${money(summary.expected)}: ${money(summary.opening)} del corte anterior más lo cobrado en efectivo. La tarjeta y la transferencia no se cuentan.`
+      return `Cuenta el efectivo de la gaveta. Deben ser ${money(summary.expected)}: ${money(summary.opening)} del corte anterior más lo cobrado en efectivo, menos gastos y depósitos. La tarjeta y la transferencia no se cuentan.`
     }
     if (difference !== null && difference !== 0 && !note.trim()) {
       return difference > 0 ? `Sobran ${money(difference)}. Anota el motivo para cerrar.` : `Faltan ${money(-difference)}. Anota el motivo para cerrar.`
@@ -358,11 +369,11 @@ export function CorteCaja() {
             )}
 
             <h3 className="step-title">
-              <b>1</b> Conteo de efectivo <small>antes de depositar</small>
+              <b>1</b> Conteo de efectivo <small>cuántos hay × el valor de cada uno, antes de depositar</small>
             </h3>
             <div className="count-grid">
-              <CountTable title="Billetes" values={BILLS} texts={bills} onChange={setBills} subtotal={totals.bills} />
-              <CountTable title="Monedas" values={COINS} texts={coins} onChange={setCoins} subtotal={totals.coins} />
+              <CountTable title="Billetes" values={BILLS} texts={bills} onChange={setBills} subtotal={totals.bills} minRows={Math.max(BILLS.length, COINS.length)} />
+              <CountTable title="Monedas" values={COINS} texts={coins} onChange={setCoins} subtotal={totals.coins} minRows={Math.max(BILLS.length, COINS.length)} />
             </div>
             <div className="count-total">
               <div>
@@ -400,6 +411,7 @@ export function CorteCaja() {
                     <legend>Boleta de {label.toLowerCase()}</legend>
                     <p className="hint">
                       En efectivo, para esta boleta: <b>{money(suggested[kind])}</b>
+                      {collected[kind] > suggested[kind] ? <> · de {money(collected[kind])} cobrados</> : null}
                     </p>
                     <p className="hint">
                       En tarjeta {money(kind === 'servicios' ? cardParts.servicios : cardParts.ventas)} y en transferencia{' '}
@@ -466,13 +478,19 @@ export function CorteCaja() {
                 )
               })}
             </div>
+            {proposal.withheld > 0 ? (
+              <p className="hint">
+                {money(proposal.withheld)} cobrados en efectivo ya salieron de la gaveta en gastos o depósitos. Las boletas piden solo lo que todavía se puede depositar.
+                {summary.opening > 0 ? ` El fondo de ${money(summary.opening)} se queda en caja.` : ''}
+              </p>
+            ) : null}
             <div className="count-total">
               <div>
                 <span>Se deposita</span>
                 <strong className="num">{money(deposit)}</strong>
               </div>
               <div>
-                <span>Queda en caja</span>
+                <span>{touched ? 'Queda en caja' : 'Quedaría en caja'}</span>
                 <strong className={`num ${stays < 0 ? 'check-bad' : ''}`}>{money(stays)}</strong>
               </div>
             </div>
@@ -575,12 +593,14 @@ function CountTable({
   texts,
   onChange,
   subtotal,
+  minRows,
 }: {
   title: string
   values: readonly number[]
   texts: Record<string, string>
   onChange: (next: Record<string, string>) => void
   subtotal: number
+  minRows: number
 }) {
   return (
     <div className="count-table">
@@ -611,10 +631,17 @@ function CountTable({
                     onChange={(event) => onChange({ ...texts, [String(value)]: event.target.value.replace(/\D/g, '').slice(0, 5) })}
                   />
                 </td>
-                <td className="num">{money(round2(qty * value))}</td>
+                <td className="num">{money(lineAmount(value, qty))}</td>
               </tr>
             )
           })}
+          {Array.from({ length: Math.max(0, minRows - values.length) }, (_, index) => (
+            <tr key={`espacio-${index}`} aria-hidden="true">
+              <td />
+              <td />
+              <td />
+            </tr>
+          ))}
         </tbody>
         <tfoot>
           <tr>
@@ -766,7 +793,7 @@ function CloseReport({
                   <span>
                     {counted.bills[String(value)]} billetes de {denomination(value)}
                   </span>
-                  <span>{money(round2(counted.bills[String(value)] * value))}</span>
+                  <span>{money(lineAmount(value, counted.bills[String(value)]))}</span>
                 </div>
               ))}
               <div className="sub">
@@ -778,7 +805,7 @@ function CloseReport({
                   <span>
                     {counted.coins[String(value)]} monedas de {denomination(value)}
                   </span>
-                  <span>{money(round2(counted.coins[String(value)] * value))}</span>
+                  <span>{money(lineAmount(value, counted.coins[String(value)]))}</span>
                 </div>
               ))}
               <div className="sub">

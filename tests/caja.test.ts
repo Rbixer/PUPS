@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { closeDaySheets } from '../src/closePdf'
 import * as ops from '../src/ops'
 import type { Op } from '../src/ops'
 import { createSeed } from '../src/seed'
@@ -55,6 +56,33 @@ describe('conteo de efectivo', () => {
   it('suma billetes y monedas por separado', () => {
     const totals = ops.countTotals({ bills: { '100': 3, '50': 1, '20': 2 }, coins: { '1': 5, '0.25': 3 } })
     expect(totals).toEqual({ bills: 390, coins: 5.75, total: 395.75 })
+  })
+
+  it('el monto es la cantidad por el valor, también en monedas de 10 y 5 centavos y en el billete de 200', () => {
+    const cents = (value: number) => Math.round(value * 100)
+    expect(cents(ops.lineAmount(200, 2))).toBe(40000)
+    expect(cents(ops.lineAmount(20, 3))).toBe(6000)
+    expect(cents(ops.lineAmount(0.5, 3))).toBe(150)
+    expect(cents(ops.lineAmount(0.25, 1))).toBe(25)
+    expect(cents(ops.lineAmount(0.1, 4))).toBe(40)
+    expect(cents(ops.lineAmount(0.05, 1))).toBe(5)
+    const totals = ops.countTotals({
+      bills: { '200': 2, '20': 3 },
+      coins: { '0.5': 3, '0.25': 1, '0.1': 4, '0.05': 1 },
+    })
+    expect(cents(totals.bills)).toBe(46000)
+    expect(cents(totals.coins)).toBe(220)
+    expect(cents(totals.total)).toBe(46220)
+    const [sheet] = closeDaySheets(
+      { date: '2026-12-11', from: '2026-12-11', opening: 0, count: { bills: { '200': 2 }, coins: { '0.1': 4, '0.05': 1 } } },
+      [],
+    )
+    expect(sheet.bills.map((row) => row.label)).toEqual(['Q 200.00', 'Q 100.00', 'Q 50.00', 'Q 20.00', 'Q 10.00', 'Q 5.00', 'Q 1.00'])
+    expect(sheet.bills.find((row) => row.label === 'Q 200.00')).toMatchObject({ qty: 2, amount: 400 })
+    expect(sheet.coins.map((row) => row.label)).toEqual(['Q 1.00', 'Q 0.50', 'Q 0.25', 'Q 0.10', 'Q 0.05'])
+    expect(cents(sheet.coins.find((row) => row.label === 'Q 0.10')?.amount ?? 0)).toBe(40)
+    expect(cents(sheet.coins.find((row) => row.label === 'Q 0.05')?.amount ?? 0)).toBe(5)
+    expect(sheet.coins.some((row) => row.label === 'Q 0.01')).toBe(false)
   })
 
   it('el total del conteo es el efectivo contado del corte', () => {
@@ -142,6 +170,16 @@ describe('reporte por método de pago', () => {
     expect(rows[0]).toMatchObject({ servicios: 600, ventas: 255, egresos: 25, neto: 830 })
     expect(rows[1]).toMatchObject({ servicios: 150, neto: 150 })
     expect(rows[2]).toMatchObject({ ventas: 80, neto: 80 })
+  })
+
+  it('las boletas no piden el efectivo que ya salió en gastos o depósitos', () => {
+    const full = ops.depositSuggestion({ opening: 200, expected: 1100 }, { servicios: 600, ventas: 300 })
+    expect(full).toEqual({ servicios: 600, ventas: 300, withheld: 0 })
+    const spent = ops.depositSuggestion({ opening: 0, expected: 475 }, { servicios: 450, ventas: 225 })
+    expect(spent).toEqual({ servicios: 250, ventas: 225, withheld: 200 })
+    expect(spent.servicios + spent.ventas).toBe(475)
+    const short = ops.depositSuggestion({ opening: 50, expected: 40 }, { servicios: 100, ventas: 80 })
+    expect(short).toEqual({ servicios: 0, ventas: 0, withheld: 180 })
   })
 
   it('el efectivo de cada tipo no incluye tarjeta ni transferencia', () => {

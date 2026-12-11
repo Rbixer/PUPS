@@ -272,7 +272,8 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
     const billW = [58, 22, 48, 58, 22, 48]
     let right = 676
     right = paintGrid(draw, rightX, right, [rightW], [{ fill: 0.84, cells: [{ text: 'DETALLE DE BILLETES Y MONEDAS', align: 'center', bold: true }] }])
-    const billRows: GridRow[] = day.bills.map((bill, index) => {
+    const billRows: GridRow[] = Array.from({ length: Math.max(day.bills.length, day.coins.length) }, (_, index) => {
+      const bill = day.bills[index] ?? { label: '', qty: 0, amount: 0 }
       const coin = day.coins[index] ?? { label: '', qty: 0, amount: 0 }
       return {
         cells: [
@@ -285,8 +286,9 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
         ],
       }
     })
-    const billTotal = day.bills.reduce((sum, row) => sum + row.amount, 0)
-    const coinTotal = day.coins.reduce((sum, row) => sum + row.amount, 0)
+    const cents = (rows: { amount: number }[]) => rows.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100
+    const billTotal = cents(day.bills)
+    const coinTotal = cents(day.coins)
     right = paintGrid(draw, rightX, right, billW, [
       {
         fill: 0.92,

@@ -1,5 +1,5 @@
 import { longDate } from './format'
-import { canonicalMethod, dailyCash, isBankRefill, round2 } from './ops'
+import { BILLS, canonicalMethod, COINS, dailyCash, isBankRefill, lineAmount, round2 } from './ops'
 import type { BankAccount, CashClose, CashCount, Movement } from './types'
 
 export type FormRow = { label: string; qty: number; amount: number }
@@ -31,9 +31,6 @@ export type CloseFormDay = {
   accounts: AccountRow[]
 }
 
-const FORM_BILLS = [100, 50, 20, 10, 5, 1]
-const FORM_COINS = [1, 0.5, 0.25, 0.1, 0.05, 0.01]
-
 const moneyLabel = (value: number) => `Q ${value.toFixed(2)}`
 
 function payKind(method: string) {
@@ -57,7 +54,7 @@ function isRefund(item: Movement) {
 function denomRows(values: number[], part: Record<string, number> | undefined): FormRow[] {
   return values.map((value) => {
     const qty = Math.floor(part?.[String(value)] || 0)
-    return { label: moneyLabel(value), qty, amount: round2(qty * value) }
+    return { label: moneyLabel(value), qty, amount: lineAmount(value, qty) }
   })
 }
 
@@ -149,8 +146,8 @@ export function closeDaySheets(
         { label: 'TRANSFERENCIAS / DEPÓSITOS', ...transferencias },
       ],
       float: day.opening,
-      bills: denomRows(FORM_BILLS, count?.bills),
-      coins: denomRows(FORM_COINS, count?.coins),
+      bills: denomRows(BILLS, count?.bills),
+      coins: denomRows(COINS, count?.coins),
       expenses,
       expenseTotal: round2(expenses.reduce((sum, item) => sum + item.amount, 0)),
       ventaTotal: venta,
