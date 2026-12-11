@@ -28,6 +28,16 @@
     <link rel="icon" href="/logo.png" />
     <script>
       document.documentElement.dataset.theme = 'light'
+      window.__pupsOpen = ''
+      if (navigator.serviceWorker) {
+        navigator.serviceWorker.addEventListener('message', function (event) {
+          var data = event.data
+          if (!data || data.type !== 'pups-open' || typeof data.url !== 'string') return
+          if (data.url.charAt(0) !== '/' || data.url.charAt(1) === '/') return
+          window.__pupsOpen = data.url
+          window.dispatchEvent(new CustomEvent('pups-open', { detail: data.url }))
+        })
+      }
     </script>
   </head>
   <body>

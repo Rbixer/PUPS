@@ -4,3 +4,7 @@
 interface Navigator {
   standalone?: boolean
 }
+
+interface Window {
+  __pupsOpen?: string
+}

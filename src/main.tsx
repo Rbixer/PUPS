@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { MessageChime } from './components/MessageChime'
+import { OpenFromPush } from './components/OpenFromPush'
 import { startPwa } from './pwa'
 import { StoreProvider } from './store'
 import './index.css'
@@ -18,6 +19,7 @@ createRoot(document.getElementById('root')!).render(
       <StoreProvider>
         <BrowserRouter>
           <MessageChime />
+          <OpenFromPush />
           <App />
         </BrowserRouter>
       </StoreProvider>
