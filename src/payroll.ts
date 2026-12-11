@@ -68,12 +68,21 @@ export function payrollLine(user: User, appointments: Appointment[], period: str
   const servicesBase = round2(done.reduce((sum, item) => sum + item.cost, 0) + counter.reduce((sum, item) => sum + item.amount, 0))
   const commissionRate = user.commissionRate ?? 0
   const commission = round2((servicesBase * commissionRate) / 100)
-  const bonus = round2(salary > 0 || commission > 0 ? (user.bonus ?? LEGAL_BONUS) * share : 0)
+  const incentive = round2(Math.max(0, (user.incentive ?? 0) * share))
+  const bonus = round2(salary > 0 || commission > 0 || incentive > 0 ? (user.bonus ?? LEGAL_BONUS) * share : 0)
   const extra = round2(Math.max(0, adjust.extra || 0))
-  const insurable = salary + commission + extra
+  const insurable = salary + commission + extra + incentive
   const igss = round2(insurable * PAYROLL_RATES.igssLaboral)
-  const deductions = round2(Math.min(Math.max(0, adjust.deductions || 0), Math.max(0, insurable + bonus - igss)))
-  const ordinary = salary + commission
+  let room = Math.max(0, round2(insurable + bonus - igss))
+  const take = (amount: number) => {
+    const used = round2(Math.min(Math.max(0, amount), room))
+    room = round2(room - used)
+    return used
+  }
+  const salaryAdvance = take(user.salaryAdvance ?? 0)
+  const workerExpense = take(user.workerExpense ?? 0)
+  const deductions = take(adjust.deductions || 0)
+  const ordinary = salary + commission + incentive
   return {
     userId: user.id,
     name: [user.name, user.lastName].filter(Boolean).join(' '),
@@ -84,11 +93,14 @@ export function payrollLine(user: User, appointments: Appointment[], period: str
     commissionRate,
     commission,
     bonus,
+    incentive,
     extra,
     deductions,
+    salaryAdvance,
+    workerExpense,
     ...(adjust.purchases ? { purchases: round2(Math.min(Math.max(0, adjust.purchases), deductions)) } : {}),
     igss,
-    net: round2(insurable + bonus - igss - deductions),
+    net: round2(insurable + bonus - igss - salaryAdvance - workerExpense - deductions),
     employerIgss: round2(insurable * PAYROLL_RATES.igssPatronal),
     aguinaldo: round2(ordinary * PAYROLL_RATES.aguinaldo),
     bono14: round2(ordinary * PAYROLL_RATES.bono14),
@@ -129,13 +141,16 @@ export function payrollTotals(lines: PayrollLine[]) {
     salary: sum((line) => line.salary),
     commission: sum((line) => line.commission),
     bonus: sum((line) => line.bonus),
+    incentive: sum((line) => line.incentive ?? 0),
     extra: sum((line) => line.extra),
     deductions: sum((line) => line.deductions),
+    salaryAdvance: sum((line) => line.salaryAdvance ?? 0),
+    workerExpense: sum((line) => line.workerExpense ?? 0),
     igss: sum((line) => line.igss),
     net: sum((line) => line.net),
     employerIgss: sum((line) => line.employerIgss),
     provisions: sum((line) => line.aguinaldo + line.bono14 + line.vacaciones + line.indemnizacion),
-    cost: sum((line) => line.salary + line.commission + line.bonus + line.extra + line.employerIgss + line.aguinaldo + line.bono14 + line.vacaciones + line.indemnizacion),
+    cost: sum((line) => line.salary + line.commission + line.bonus + (line.incentive ?? 0) + line.extra + line.employerIgss + line.aguinaldo + line.bono14 + line.vacaciones + line.indemnizacion),
   }
 }
 

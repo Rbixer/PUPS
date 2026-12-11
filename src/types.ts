@@ -109,10 +109,16 @@ export type User = {
   phone?: string
   email?: string
   salary?: number
-  /** Porcentaje sobre los servicios completados que atiende. */
+  /** Porcentaje de «Otros (comisiones)» sobre los servicios del mes. */
   commissionRate?: number
-  /** Bonificación incentivo mensual. Si falta, se usa la de ley. */
+  /** Bonificación decreto 37-2000. Si falta, Q250. No lleva IGSS. */
   bonus?: number
+  /** Bonificación incentivo, además del decreto. Sí lleva IGSS. */
+  incentive?: number
+  /** Anticipo sobre sueldos que se descuenta cada mes. */
+  salaryAdvance?: number
+  /** Otros descuentos fijos por gastos del trabajador, además de sus compras en tienda. */
+  workerExpense?: number
   hiredAt?: string
   /** Meta mensual en quetzales de ventas de mostrador. */
   salesGoal?: number
@@ -402,8 +408,14 @@ export type PayrollLine = {
   commissionRate: number
   commission: number
   bonus: number
+  /** Bonificación incentivo del mes. */
+  incentive?: number
   extra: number
   deductions: number
+  /** Anticipo sobre sueldos descontado en esta planilla. */
+  salaryAdvance?: number
+  /** Otros gastos del trabajador descontados en esta planilla. */
+  workerExpense?: number
   /** Parte de los descuentos que paga compras del trabajador. */
   purchases?: number
   igss: number

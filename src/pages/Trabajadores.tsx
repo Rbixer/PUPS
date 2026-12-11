@@ -4,6 +4,8 @@ import { IssuedKey } from '../components/IssuedKey'
 import { Field } from '../components/ui'
 import { temporaryPassword } from '../password'
 import { isoDate, money, parseAmount } from '../format'
+import { LEGAL_BONUS, PAYROLL_RATES } from '../payroll'
+import { round2 } from '../ops'
 import { useStore } from '../store'
 import type { User } from '../types'
 
@@ -14,9 +16,45 @@ type Draft = {
   email: string
   username: string
   salary: string
+  decree: string
+  incentive: string
+  commissionRate: string
+  advance: string
+  workerExpense: string
 }
 
-const emptyDraft = (): Draft => ({ name: '', lastName: '', phone: '', email: '', username: '', salary: '' })
+const emptyDraft = (): Draft => ({
+  name: '',
+  lastName: '',
+  phone: '',
+  email: '',
+  username: '',
+  salary: '',
+  decree: String(LEGAL_BONUS),
+  incentive: '',
+  commissionRate: '',
+  advance: '',
+  workerExpense: '',
+})
+
+function amountOr(text: string) {
+  if (!text.trim()) return 0
+  const value = parseAmount(text)
+  return Number.isFinite(value) ? value : Number.NaN
+}
+
+function payOf(form: Draft) {
+  const salary = amountOr(form.salary)
+  const decree = amountOr(form.decree)
+  const incentive = amountOr(form.incentive)
+  const commissionRate = amountOr(form.commissionRate)
+  const advance = amountOr(form.advance)
+  const workerExpense = amountOr(form.workerExpense)
+  const values = [salary, decree, incentive, commissionRate, advance, workerExpense]
+  if (values.some((value) => !Number.isFinite(value) || value < 0)) return null
+  if (commissionRate > 100) return null
+  return { salary, bonus: decree, incentive, commissionRate, salaryAdvance: advance, workerExpense }
+}
 
 function nextCode(users: User[]) {
   const numbers = users.map((item) => Number(item.employeeCode)).filter((value) => Number.isInteger(value) && value >= 1001)
@@ -94,6 +132,11 @@ export function Trabajadores() {
                         email: worker.email ?? '',
                         username: worker.username,
                         salary: worker.salary != null ? String(worker.salary) : '',
+                        decree: worker.bonus != null ? String(worker.bonus) : String(LEGAL_BONUS),
+                        incentive: worker.incentive != null ? String(worker.incentive) : '',
+                        commissionRate: worker.commissionRate != null ? String(worker.commissionRate) : '',
+                        advance: worker.salaryAdvance != null ? String(worker.salaryAdvance) : '',
+                        workerExpense: worker.workerExpense != null ? String(worker.workerExpense) : '',
                       })
                       setError('')
                     }}
@@ -122,9 +165,9 @@ export function Trabajadores() {
         onSubmit={async (event) => {
           event.preventDefault()
           if (busy) return
-          const salary = parseAmount(form.salary)
-          if (!Number.isFinite(salary) || salary < 0) {
-            setError('El sueldo debe ser un número válido.')
+          const pay = payOf(form)
+          if (!pay) {
+            setError('Revisa los montos. Las comisiones no pueden pasar de 100 %.')
             return
           }
           setBusy(true)
@@ -139,7 +182,7 @@ export function Trabajadores() {
               lastName: form.lastName,
               phone: form.phone,
               email: form.email,
-              salary,
+              ...pay,
               username: form.username,
               role: worker.role,
               permissions: resolvePermissions(worker),
@@ -158,7 +201,7 @@ export function Trabajadores() {
             lastName: form.lastName.trim(),
             phone: form.phone.trim(),
             email: form.email.trim(),
-            salary,
+            ...pay,
             username: form.username,
             password,
             role: 'Trabajador',
@@ -201,9 +244,9 @@ export function Trabajadores() {
                 onClick={async () => {
                   const worker = state.users.find((item) => item.id === editingId)
                   if (!worker) return
-                  const salary = parseAmount(form.salary)
-                  if (!Number.isFinite(salary) || salary < 0) {
-                    setError('El sueldo debe ser un número válido.')
+                  const pay = payOf(form)
+                  if (!pay) {
+                    setError('Revisa los montos. Las comisiones no pueden pasar de 100 %.')
                     return
                   }
                   const password = temporaryPassword()
@@ -213,7 +256,7 @@ export function Trabajadores() {
                     lastName: form.lastName,
                     phone: form.phone,
                     email: form.email,
-                    salary,
+                    ...pay,
                     username: form.username,
                     role: worker.role,
                     permissions: resolvePermissions(worker),
@@ -228,13 +271,37 @@ export function Trabajadores() {
               </button>
             </Field>
           ) : null}
-          <Field label="Sueldo (Q)">
-            <input className="num" inputMode="decimal" value={form.salary} onChange={(event) => set('salary', event.target.value)} required />
-          </Field>
           <Field label="Código de empleado">
             <input className="num" value={code} readOnly />
           </Field>
+          <div className="team-pay">
+            <h3>Pago mensual</h3>
+            <div className="team-fields">
+              <Field label="Sueldo ordinario (Q)">
+                <input className="num" inputMode="decimal" value={form.salary} onChange={(event) => set('salary', event.target.value)} required />
+              </Field>
+              <Field label="Bonificación decreto 37-2000 (Q)">
+                <input className="num" inputMode="decimal" value={form.decree} onChange={(event) => set('decree', event.target.value)} />
+              </Field>
+              <Field label="Bonificación incentivo (Q)">
+                <input className="num" inputMode="decimal" value={form.incentive} placeholder="0" onChange={(event) => set('incentive', event.target.value)} />
+              </Field>
+              <Field label="Otros (comisiones) %">
+                <input className="num" inputMode="decimal" value={form.commissionRate} placeholder="0" onChange={(event) => set('commissionRate', event.target.value)} />
+              </Field>
+              <Field label="Anticipo sobre sueldos (Q)">
+                <input className="num" inputMode="decimal" value={form.advance} placeholder="0" onChange={(event) => set('advance', event.target.value)} />
+              </Field>
+              <Field label="Otros (gastos de trabajadores) (Q)">
+                <input className="num" inputMode="decimal" value={form.workerExpense} placeholder="0" onChange={(event) => set('workerExpense', event.target.value)} />
+              </Field>
+            </div>
+            <PaySlip form={form} />
+          </div>
         </div>
+        <p className="hint">
+          El IGSS lo paga la tienda y no se resta del líquido. La retención IGSS sí se descuenta, al 4.83 % del sueldo ordinario, de la bonificación incentivo y de las comisiones. El decreto 37-2000 no lleva IGSS. Las compras del trabajador en la tienda se descuentan en la planilla, aparte de «Otros (gastos de trabajadores)».
+        </p>
         <p className="hint">
           {editingId
             ? 'El código no cambia. Una cita con su usuario, o un grooming cobrado en el punto de venta con su código, suma en su cuenta.'
@@ -258,5 +325,64 @@ export function Trabajadores() {
         ) : null}
       </form>
     </section>
+  )
+}
+
+function PaySlip({ form }: { form: Draft }) {
+  const pay = payOf(form)
+  if (!pay) return <p className="hint">Cuando los montos sean válidos, aquí se ve el líquido como en el recibo.</p>
+  const base = round2(pay.salary + pay.incentive)
+  const retencion = round2(base * PAYROLL_RATES.igssLaboral)
+  const patronal = round2(base * PAYROLL_RATES.igssPatronal)
+  const gross = round2(pay.salary + pay.bonus + pay.incentive)
+  const discounts = round2(retencion + pay.salaryAdvance + pay.workerExpense)
+  const net = round2(gross - discounts)
+  return (
+    <dl className="pay-slip" aria-label="Recibo del trabajador">
+      <div>
+        <dt>Sueldo ordinario</dt>
+        <dd>{money(pay.salary)}</dd>
+      </div>
+      <div>
+        <dt>Bonificación decreto 37-2000</dt>
+        <dd>{money(pay.bonus)}</dd>
+      </div>
+      <div>
+        <dt>Bonificación incentivo</dt>
+        <dd>{money(pay.incentive)}</dd>
+      </div>
+      <div>
+        <dt>Otros (comisiones)</dt>
+        <dd>{pay.commissionRate ? `${pay.commissionRate} % de los servicios del mes` : money(0)}</dd>
+      </div>
+      <div className="pay-sum">
+        <dt>Total de ingresos fijos</dt>
+        <dd>{money(gross)}</dd>
+      </div>
+      <div>
+        <dt>IGSS</dt>
+        <dd>{money(patronal)}</dd>
+      </div>
+      <div>
+        <dt>Retención IGSS</dt>
+        <dd>{money(retencion)}</dd>
+      </div>
+      <div>
+        <dt>Anticipo sobre sueldos</dt>
+        <dd>{money(pay.salaryAdvance)}</dd>
+      </div>
+      <div>
+        <dt>Otros (gastos de trabajadores)</dt>
+        <dd>{money(pay.workerExpense)}</dd>
+      </div>
+      <div className="pay-sum">
+        <dt>Descuentos del líquido</dt>
+        <dd>{money(discounts)}</dd>
+      </div>
+      <div className="grand">
+        <dt>Líquido a recibir</dt>
+        <dd>{money(net)}</dd>
+      </div>
+    </dl>
   )
 }

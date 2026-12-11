@@ -1190,12 +1190,12 @@ export function payFixedCost(state: AppState, input: { fixedId: string; period: 
   return { ok: true, value: movement, patch: { movements: [movement, ...state.movements] } }
 }
 
-export type WorkerPatch = Pick<User, 'commissionRate' | 'bonus' | 'hiredAt' | 'salary' | 'salesGoal' | 'servicesGoal'>
+export type WorkerPatch = Pick<User, 'commissionRate' | 'bonus' | 'incentive' | 'salaryAdvance' | 'workerExpense' | 'hiredAt' | 'salary' | 'salesGoal' | 'servicesGoal'>
 
 export function updateWorker(state: AppState, id: string, patch: WorkerPatch): Op<User> {
   const target = state.users.find((item) => item.id === id)
   if (!target) return fail('Trabajador no encontrado.')
-  for (const value of [patch.commissionRate, patch.bonus, patch.salary, patch.salesGoal, patch.servicesGoal]) {
+  for (const value of [patch.commissionRate, patch.bonus, patch.incentive, patch.salaryAdvance, patch.workerExpense, patch.salary, patch.salesGoal, patch.servicesGoal]) {
     if (value !== undefined && (!Number.isFinite(value) || value < 0)) return fail('Revisa los montos del trabajador.')
   }
   if (patch.commissionRate !== undefined && patch.commissionRate > 100) return fail('La comisión no puede pasar de 100 %.')

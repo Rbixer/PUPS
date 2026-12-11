@@ -234,14 +234,14 @@ export function buildJournal(state: AppState): Entry[] {
       ref: run.document,
       concept: `Planilla ${run.period}`,
       lines: [
-        debit('6101', sum((line) => line.salary + line.commission + line.extra)),
+        debit('6101', sum((line) => line.salary + line.commission + line.extra + (line.incentive ?? 0))),
         debit('6102', sum((line) => line.bonus)),
         debit('6103', sum((line) => line.employerIgss)),
         debit('6104', provisions),
         credit(methodAccount(run.method), sum((line) => line.net)),
         credit('2102', igss),
         credit('2103', provisions),
-        credit('1106', sum((line) => line.deductions)),
+        credit('1106', sum((line) => line.deductions + (line.salaryAdvance ?? 0) + (line.workerExpense ?? 0))),
       ],
     })
   }

@@ -108,11 +108,11 @@ function Run() {
                 <tr>
                   <th>Trabajador</th>
                   <th className="num">Asistencia</th>
-                  <th className="num">Salario</th>
-                  <th className="num">Comisión</th>
-                  <th className="num">Bonif.</th>
+                  <th className="num">Sueldo ordinario</th>
+                  <th className="num">Otros (comisiones)</th>
+                  <th className="num">Decreto 37-2000</th>
                   <th className="num">Extras</th>
-                  <th className="num">IGSS</th>
+                  <th className="num">Retención IGSS</th>
                   <th className="num">Descuentos</th>
                   <th className="num">Líquido</th>
                 </tr>
@@ -133,17 +133,29 @@ function Run() {
                     </td>
                     <td className="num">{money(line.salary)}</td>
                     <td className="num">{money(line.commission)}</td>
-                    <td className="num">{money(line.bonus)}</td>
+                    <td className="num">
+                      {money(round2(line.bonus + (line.incentive ?? 0)))}
+                      {line.incentive ? (
+                        <small>
+                          Decreto {money(line.bonus)} · incentivo {money(line.incentive)}
+                        </small>
+                      ) : null}
+                    </td>
                     <td className="num">
                       {paid ? money(line.extra) : <input inputMode="decimal" value={adjust[line.userId]?.extra ?? ''} onChange={(event) => setField(line.userId, 'extra', event.target.value)} aria-label={`Extras de ${line.name}`} placeholder="0" />}
                     </td>
                     <td className="num hot-text">− {money(line.igss)}</td>
                     <td className="num">
                       {paid ? (
-                        money(line.deductions)
+                        money(round2(line.deductions + (line.salaryAdvance ?? 0) + (line.workerExpense ?? 0)))
                       ) : (
-                        <input inputMode="decimal" value={deductionText(line.userId)} onChange={(event) => setField(line.userId, 'deductions', event.target.value)} aria-label={`Descuentos de ${line.name}`} placeholder="0" />
+                        <input inputMode="decimal" value={deductionText(line.userId)} onChange={(event) => setField(line.userId, 'deductions', event.target.value)} aria-label={`Otros descuentos de ${line.name}`} placeholder="0" />
                       )}
+                      {line.salaryAdvance || line.workerExpense ? (
+                        <small>
+                          Anticipo {money(line.salaryAdvance ?? 0)} · gastos {money(line.workerExpense ?? 0)}
+                        </small>
+                      ) : null}
                     </td>
                     <td className="num">
                       <strong>{money(line.net)}</strong>
@@ -157,10 +169,10 @@ function Run() {
                   <td />
                   <td className="num">{money(totals.salary)}</td>
                   <td className="num">{money(totals.commission)}</td>
-                  <td className="num">{money(totals.bonus)}</td>
+                  <td className="num">{money(round2(totals.bonus + totals.incentive))}</td>
                   <td className="num">{money(totals.extra)}</td>
                   <td className="num">{money(totals.igss)}</td>
-                  <td className="num">{money(totals.deductions)}</td>
+                  <td className="num">{money(round2(totals.deductions + totals.salaryAdvance + totals.workerExpense))}</td>
                   <td className="num">{money(totals.net)}</td>
                 </tr>
               </tfoot>
@@ -211,7 +223,7 @@ function Run() {
                 </button>
               </div>
               <p className="hint" style={{ margin: 0 }}>
-                IGSS laboral {pct(PAYROLL_RATES.igssLaboral)} sobre salario, comisión y extras. Bonificación incentivo de ley {money(LEGAL_BONUS)}, libre de IGSS. Conviene confirmar los porcentajes con el contador cada año.
+                Retención IGSS {pct(PAYROLL_RATES.igssLaboral)} sobre sueldo ordinario, comisiones, bonificación incentivo y extras. La bonificación decreto 37-2000 ({money(LEGAL_BONUS)} si no se cambia) no lleva IGSS. El anticipo y los gastos fijos salen de la ficha del trabajador. Conviene confirmar los porcentajes con el contador cada año.
               </p>
             </div>
           ) : null}
@@ -237,7 +249,7 @@ function Workers() {
         {workers.map((user) => (
           <fieldset key={user.id} className="plain-fieldset" disabled={!allows('planilla_salarios')}>
           <WorkerCard
-            key={`${user.id}-${user.salary}-${user.commissionRate}-${user.bonus}-${user.hiredAt}-${user.salesGoal}-${user.servicesGoal}`}
+            key={`${user.id}-${user.salary}-${user.commissionRate}-${user.bonus}-${user.incentive}-${user.salaryAdvance}-${user.workerExpense}-${user.hiredAt}-${user.salesGoal}-${user.servicesGoal}`}
             user={user}
             onSave={(patch) => {
               const result = updateWorker(user.id, patch)
@@ -262,6 +274,9 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
     salary: user.salary !== undefined ? String(user.salary) : '',
     commissionRate: user.commissionRate !== undefined ? String(user.commissionRate) : '',
     bonus: user.bonus !== undefined ? String(user.bonus) : String(LEGAL_BONUS),
+    incentive: user.incentive !== undefined ? String(user.incentive) : '',
+    salaryAdvance: user.salaryAdvance !== undefined ? String(user.salaryAdvance) : '',
+    workerExpense: user.workerExpense !== undefined ? String(user.workerExpense) : '',
     hiredAt: user.hiredAt ?? '',
     salesGoal: user.salesGoal ? String(user.salesGoal) : '',
     servicesGoal: user.servicesGoal ? String(user.servicesGoal) : '',
@@ -274,7 +289,10 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
         onSave({
           salary: form.salary.trim() ? amountOf(form.salary) : undefined,
           commissionRate: form.commissionRate.trim() ? amountOf(form.commissionRate) : undefined,
-          bonus: form.bonus.trim() ? amountOf(form.bonus) : undefined,
+          bonus: form.bonus.trim() ? amountOf(form.bonus) : 0,
+          incentive: form.incentive.trim() ? amountOf(form.incentive) : 0,
+          salaryAdvance: form.salaryAdvance.trim() ? amountOf(form.salaryAdvance) : 0,
+          workerExpense: form.workerExpense.trim() ? amountOf(form.workerExpense) : 0,
           hiredAt: form.hiredAt || undefined,
           salesGoal: form.salesGoal.trim() ? amountOf(form.salesGoal) : undefined,
           servicesGoal: form.servicesGoal.trim() ? Math.floor(amountOf(form.servicesGoal)) : undefined,
@@ -285,14 +303,23 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
         {[user.name, user.lastName].filter(Boolean).join(' ')} <small className="hint">· {user.employeeCode}</small>
       </h2>
       <div className="form-pair">
-        <Field label="Salario mensual (Q)">
+        <Field label="Sueldo ordinario (Q)">
           <input className="num" inputMode="decimal" value={form.salary} onChange={(event) => setForm({ ...form, salary: event.target.value })} />
         </Field>
-        <Field label="Comisión (%)">
-          <input className="num" inputMode="decimal" value={form.commissionRate} onChange={(event) => setForm({ ...form, commissionRate: event.target.value })} placeholder="0" />
+        <Field label="Bonificación decreto 37-2000 (Q)">
+          <input className="num" inputMode="decimal" value={form.bonus} onChange={(event) => setForm({ ...form, bonus: event.target.value })} />
         </Field>
         <Field label="Bonificación incentivo (Q)">
-          <input className="num" inputMode="decimal" value={form.bonus} onChange={(event) => setForm({ ...form, bonus: event.target.value })} />
+          <input className="num" inputMode="decimal" value={form.incentive} onChange={(event) => setForm({ ...form, incentive: event.target.value })} placeholder="0" />
+        </Field>
+        <Field label="Otros (comisiones) %">
+          <input className="num" inputMode="decimal" value={form.commissionRate} onChange={(event) => setForm({ ...form, commissionRate: event.target.value })} placeholder="0" />
+        </Field>
+        <Field label="Anticipo sobre sueldos (Q)">
+          <input className="num" inputMode="decimal" value={form.salaryAdvance} onChange={(event) => setForm({ ...form, salaryAdvance: event.target.value })} placeholder="0" />
+        </Field>
+        <Field label="Otros (gastos de trabajadores) (Q)">
+          <input className="num" inputMode="decimal" value={form.workerExpense} onChange={(event) => setForm({ ...form, workerExpense: event.target.value })} placeholder="0" />
         </Field>
         <Field label="Fecha de ingreso">
           <input type="date" value={form.hiredAt} max={isoDate()} onChange={(event) => setForm({ ...form, hiredAt: event.target.value })} />

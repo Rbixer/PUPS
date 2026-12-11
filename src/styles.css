@@ -758,6 +758,15 @@ body:has(.install-banner) .wa-float { display: none; }
   margin: 0;
 }
 .team-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.team-pay { grid-column: 1 / -1; display: grid; gap: 12px; }
+.team-pay h3 { margin: 0; font-size: 1rem; }
+.pay-slip { margin: 0; display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper, #fff); }
+.pay-slip div { display: flex; justify-content: space-between; gap: 12px; }
+.pay-slip dt { color: var(--muted); }
+.pay-slip dd { margin: 0; font-variant-numeric: tabular-nums; }
+.pay-slip .pay-sum { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.pay-slip .grand { font-weight: 700; }
+.pay-slip .grand dt { color: inherit; }
 .team-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .team-actions .btn { width: auto; flex: 0 0 auto; }
 .permit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

@@ -219,7 +219,9 @@ export function viewFor(user: User, state: AppState): AppState {
   const buy = books || ['compras', 'gastos', 'por_pagar'].some((permission) => allows(user, permission as Permission))
   return {
     ...base,
-    users: pay ? base.users : base.users.map(({ salary: _salary, bonus: _bonus, ...item }) => item as User),
+    users: pay
+      ? base.users
+      : base.users.map(({ salary: _salary, bonus: _bonus, commissionRate: _rate, incentive: _incentive, salaryAdvance: _advance, workerExpense: _expense, ...item }) => item as User),
     ...(pay ? {} : { payrolls: [] }),
     ...(buy ? {} : { purchases: [], suppliers: [], fixedCosts: [] }),
     ...(buy || pay ? {} : { payables: [] }),
@@ -530,6 +532,9 @@ export function createApi(dataDir = path.resolve('data')) {
           ...item,
           commissionRate: next.commissionRate,
           bonus: next.bonus,
+          incentive: next.incentive,
+          salaryAdvance: next.salaryAdvance,
+          workerExpense: next.workerExpense,
           hiredAt: next.hiredAt,
           salary: next.salary,
           salesGoal: next.salesGoal,

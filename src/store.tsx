@@ -434,6 +434,11 @@ type Store = {
       phone?: string
       email?: string
       salary?: number
+      bonus?: number
+      incentive?: number
+      commissionRate?: number
+      salaryAdvance?: number
+      workerExpense?: number
       username: string
       role: User['role']
       permissions: Permission[]
@@ -965,6 +970,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             phone: patch.phone !== undefined ? patch.phone.trim() : target.phone,
             email: patch.email !== undefined ? patch.email.trim() : target.email,
             salary: patch.salary !== undefined ? patch.salary : target.salary,
+            bonus: patch.bonus !== undefined ? patch.bonus : target.bonus,
+            incentive: patch.incentive !== undefined ? patch.incentive : target.incentive,
+            commissionRate: patch.commissionRate !== undefined ? patch.commissionRate : target.commissionRate,
+            salaryAdvance: patch.salaryAdvance !== undefined ? patch.salaryAdvance : target.salaryAdvance,
+            workerExpense: patch.workerExpense !== undefined ? patch.workerExpense : target.workerExpense,
             username,
             role: patch.role,
             permissions: patch.permissions,
