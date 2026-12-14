@@ -88,7 +88,7 @@ describe('conteo de efectivo', () => {
   it('el total del conteo es el efectivo contado del corte', () => {
     const state = withSales()
     const closed = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'Faltan 50', count: { bills: { '100': 10, '50': 1 }, coins: {} } }))
-    expect(closed.value).toMatchObject({ counted: 1050, expected: 1100, difference: -50, count: { bills: { '100': 10, '50': 1 } } })
+    expect(closed.value).toMatchObject({ counted: 1050, expected: 900, difference: 150, opening: 0, count: { bills: { '100': 10, '50': 1 } } })
   })
 
   it('rechaza denominaciones que no existen', () => {
@@ -113,17 +113,17 @@ describe('boletas del corte', () => {
     const ventas = forClose.find((item) => item.kind === 'ventas')
     expect(servicios).toMatchObject({ bank: 'Banco Industrial', accountId: 'cta-s', amount: 600, photo })
     expect(ventas).toMatchObject({ bank: 'Banrural', accountId: 'cta-v', amount: 300 })
-    expect(ops.cashOnHand(done.state, DAY)).toBe(150)
+    expect(ops.cashOnHand(done.state, DAY)).toBe(0)
     const next = ops.cashPeriod(done.state, NEXT)
     expect(next.opening).toBe(150)
   })
 
   it('el siguiente corte arranca con lo que quedó después de depositar', () => {
     let state = withSales()
-    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: '', count: { bills: { '100': 11 }, coins: {} }, slips: slips([{ amount: 600 }, { amount: 300 }]) })).state
+    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 0, note: 'Sobra en la gaveta', count: { bills: { '100': 11 }, coins: {} }, slips: slips([{ amount: 600 }, { amount: 300 }]) })).state
     state = { ...state, movements: [...state.movements, cash(NEXT, 40, { folio: 3 })] }
     const second = apply(state, ops.closeCash(state, { date: NEXT, opening: 0, counted: 0, note: 'Faltan', count: { bills: { '100': 1, '50': 1 }, coins: {} }, slips: slips([{ amount: 0, reason: 'Poca venta' }, { amount: 0, reason: 'Poca venta' }]) }))
-    expect(second.value).toMatchObject({ opening: 200, expected: 240, counted: 150, difference: -90 })
+    expect(second.value).toMatchObject({ opening: 0, expected: 40, counted: 150, difference: 110 })
   })
 
   it('pide las dos boletas, con cuenta y número, o el motivo si no se deposita', () => {
@@ -148,7 +148,7 @@ describe('boletas del corte', () => {
 
   it('sigue cerrando sin boletas cuando el corte viene del formato anterior', () => {
     const state = withSales()
-    const done = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 1100, note: '' }))
+    const done = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 1100, note: 'Sobra el fondo' }))
     expect(done.value.slips).toBeUndefined()
     expect(ops.cashPeriod(done.state, NEXT).opening).toBe(1100)
   })
@@ -202,7 +202,7 @@ describe('reporte por método de pago', () => {
     expect(summary.expected).toBe(670)
     expect(summary.byMethod.Tarjeta).toBe(630)
     expect(summary.byMethod.Transferencia).toBe(300)
-    expect(ops.cashOnHand(state, DAY)).toBe(300)
+    expect(ops.cashOnHand(state, DAY)).toBe(100)
     const refilled: AppState = {
       ...state,
       movements: [
@@ -215,7 +215,7 @@ describe('reporte por método de pago', () => {
     expect(ops.cashSummary(refilled.movements, DAY, 570).byMethod.Transferencia).toBe(300)
     expect(ops.cashSummary(refilled.movements, DAY, 570).expected).toBe(670)
     expect(ops.pettyBalance(refilled.movements)).toBe(300)
-    const over = ops.recordDeposit(state, { date: DAY, amount: 301, bank: 'BI', reference: '9', note: '' })
+    const over = ops.recordDeposit(state, { date: DAY, amount: 101, bank: 'BI', reference: '9', note: '' })
     expect(over.ok).toBe(false)
     if (!over.ok) expect(over.error).toMatch(/efectivo/)
   })
@@ -247,12 +247,12 @@ describe('venta con precio modificado y NIT', () => {
     expect(sold.state.movements[0].notes).toContain(`Precio modificado por ${user.name}: Collar`)
   })
 
-  it('no cierra un día anterior al último corte', () => {
+  it('cierra un día anterior aunque ya exista un corte posterior', () => {
     let state = withSales()
-    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 1100, note: '' })).state
-    const early = ops.closeCash(state, { date: '2026-01-04', opening: 0, counted: 0, note: '' })
-    expect(early.ok).toBe(false)
-    if (!early.ok) expect(early.error).toContain('en orden')
+    state = apply(state, ops.closeCash(state, { date: DAY, opening: 200, counted: 900, note: '' })).state
+    const early = apply(state, ops.closeCash(state, { date: '2026-01-04', opening: 0, counted: 0, note: '' }))
+    expect(early.value).toMatchObject({ date: '2026-01-04', expected: 0, opening: 0 })
+    expect(early.state.cashCloses?.find((item) => item.date === DAY)?.expected).toBe(900)
   })
 
   it('el servidor rechaza un conteo que no cuadra y un precio firmado por otra persona', () => {
@@ -276,8 +276,8 @@ describe('venta con precio modificado y NIT', () => {
       cashCloses: closed.state.cashCloses!.map((item) => (item.id === closed.value.id ? { ...item, counted: 1 } : item)),
     }
     expect(ops.auditIncoming(user, state, tampered)).toContain('no coincide')
-    const early = { ...closed.value, id: 'corte-antes', date: '2026-01-04' }
-    expect(ops.auditIncoming(user, closed.state, { ...closed.state, cashCloses: [early, ...closed.state.cashCloses!] })).toContain('en orden')
+    const early = { ...closed.value, id: 'corte-antes', date: '2026-01-04', opening: 0, cashIn: 0, cashOut: 0, deposited: 0, expected: 0, counted: 0, difference: 0, byMethod: {}, note: '', count: undefined, slips: undefined, depositedAtClose: undefined }
+    expect(ops.auditIncoming(user, closed.state, { ...closed.state, cashCloses: [early, ...closed.state.cashCloses!] })).toBeNull()
 
     const sold = apply(
       state,

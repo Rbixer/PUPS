@@ -9,12 +9,12 @@ import {
   BILLS,
   canonicalMethod,
   cashOnHand,
-  cashPeriod,
   cashSplit,
   cashSummary,
   closeWindow,
   COINS,
   countTotals,
+  depositRollup,
   depositSuggestion,
   isBankRefill,
   lineAmount,
@@ -66,9 +66,8 @@ function stamp(value: string) {
 }
 
 export function CorteCaja() {
-  const { state, closeCash, currentUser } = useStore()
+  const { state, closeCash, currentUser, isAdmin } = useStore()
   const [date, setDate] = useState(isoDate())
-  const [opening, setOpening] = useState(() => String(state.settings.cashFloat ?? 0))
   const [bills, setBills] = useState<Record<string, string>>({})
   const [coins, setCoins] = useState<Record<string, string>>({})
   const [slips, setSlips] = useState<Record<DepositKind, SlipDraft>>({ servicios: blankSlip(), ventas: blankSlip() })
@@ -77,11 +76,8 @@ export function CorteCaja() {
   const [notice, setNotice] = useState('')
   const closes = state.cashCloses ?? []
   const closed = closes.find((item) => (item.from ?? item.date) <= date && date <= item.date)
-  const latestClose = closes.reduce((max, item) => (item.date > max ? item.date : max), '')
-  const outOfOrder = Boolean(!closed && latestClose && date < latestClose)
-  const live = closeWindow(state, date, amountOf(opening) || 0)
+  const live = closeWindow(state, date, 0)
   const again = live.again
-  const period = !closed || again ? { previous: live.previous, from: live.summary.from, opening: live.summary.opening } : cashPeriod(state, date)
   const savedDeposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
   const savedSummary = closed ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits: savedDeposits }) : null
   const summary = again || !closed ? live.summary : savedSummary!
@@ -159,12 +155,11 @@ export function CorteCaja() {
   }
 
   const pending = (() => {
-    if (outOfOrder) return 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.'
     if (deposit > round2(inDrawer)) {
       return `Las boletas suman ${money(deposit)} y en la gaveta ${touched ? 'hay' : 'deben haber'} ${money(inDrawer)}. No se deposita más de lo que hay: lo que ya salió en gastos o depósitos no va en la boleta.`
     }
     if (!touched && (summary.expected > 0 || deposit > 0)) {
-      return `Cuenta el efectivo de la gaveta. Deben ser ${money(summary.expected)}: ${money(summary.opening)} del corte anterior más lo cobrado en efectivo, menos gastos y depósitos. La tarjeta y la transferencia no se cuentan.`
+      return `Cuenta el efectivo que entró este día. Deben ser ${money(summary.expected)}: lo cobrado en efectivo, menos los gastos y los depósitos de hoy. La tarjeta y la transferencia no se cuentan, y los días anteriores no entran en este cierre.`
     }
     if (difference !== null && difference !== 0 && !note.trim()) {
       return difference > 0 ? `Sobran ${money(difference)}. Anota el motivo para cerrar.` : `Faltan ${money(-difference)}. Anota el motivo para cerrar.`
@@ -188,10 +183,6 @@ export function CorteCaja() {
 
   function close(event: React.FormEvent) {
     event.preventDefault()
-    if (outOfOrder) {
-      setError('Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.')
-      return
-    }
     const input: SlipInput[] = KINDS.map(({ kind, label }) => {
       const slip = slips[kind]
       const amount = slipAmount(kind)
@@ -199,7 +190,7 @@ export function CorteCaja() {
       const reason = slip.reason.trim() || (amount === 0 && suggested[kind] === 0 ? `No hubo efectivo de ${label.toLowerCase()}.` : slip.reason)
       return { kind, accountId: chosen, reference: slip.reference, amount, photo: slip.photo || undefined, reason }
     })
-    const result = closeCash({ date, opening: amountOf(opening), counted: totals.total, note, count: draft, slips: input })
+    const result = closeCash({ date, opening: 0, counted: totals.total, note, count: draft, slips: input })
     if (!result.ok) {
       setError(result.error)
       setNotice('')
@@ -254,7 +245,7 @@ export function CorteCaja() {
           <p className="eyebrow">Ventas y caja</p>
           <h1>Corte de caja</h1>
           <p className="lede">
-            En la gaveta solo entra el efectivo. La tarjeta y la transferencia ya quedaron en el banco: no se cuentan ni se depositan otra vez.
+            Cada cierre es solo de ese día. Si el lunes entraron Q500, el cierre es Q500. Lo de varios días se suma al registrar el depósito.
           </p>
         </div>
         <label className="field">
@@ -265,17 +256,19 @@ export function CorteCaja() {
 
       <Metrics
         items={[
-          { label: 'Cobrado en el corte', value: money(summary.income), detail: `${count(charges, 'cobro', 'cobros')} · ${range(summary.from, summary.date)}`, tone: 'ok' },
+          { label: 'Cobrado este día', value: money(summary.income), detail: `${count(charges, 'cobro', 'cobros')} · ${longDate(summary.date)}`, tone: 'ok' },
           { label: 'Efectivo cobrado', value: money(rowOf('Efectivo')?.neto ?? 0), detail: 'Entradas menos salidas en efectivo' },
           { label: 'Tarjeta', value: money(rowOf('Tarjeta')?.neto ?? 0), detail: refillOf('Tarjeta') ? `${money(refillOf('Tarjeta'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
           { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: refillOf('Transferencia') ? `${money(refillOf('Transferencia'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
           {
-            label: 'Efectivo esperado',
+            label: 'Efectivo de este día',
             value: money(closed && !again ? closed.expected : summary.expected),
-            detail: `Viene ${money(summary.opening)} + entradas ${money(summary.cashIn)} − salidas ${money(summary.cashOut)}${summary.deposited ? ` − depósitos ${money(summary.deposited)}` : ''}`,
+            detail: `Entradas ${money(summary.cashIn)} − salidas ${money(summary.cashOut)}${summary.deposited ? ` − depósitos ${money(summary.deposited)}` : ''}`,
           },
         ]}
       />
+
+      {isAdmin ? <AdminCash state={state} /> : null}
 
       {noAccounts ? <BankAccounts /> : null}
 
@@ -287,13 +280,10 @@ export function CorteCaja() {
           </header>
           <div className="biz-form">
             {again ? (
-              <p className="hint">Este día ya tiene un corte. Este otro arranca con lo que quedó en caja y no vuelve a contar lo que ya se cerró.</p>
-            ) : null}
-            {summary.from !== date ? (
-              <p className="hint">
-                Este corte cubre del {longDate(summary.from)} al {longDate(date)}, porque el último corte fue el {longDate(period.previous!.date)}.
-              </p>
-            ) : null}
+              <p className="hint">Este día ya tiene un corte. Este otro cuenta solo lo que entró después, sin volver a sumar el cierre anterior.</p>
+            ) : (
+              <p className="hint">Este cierre es solo del {longDate(date)}. Los otros días no se suman aquí.</p>
+            )}
             <div className="pay-board">
               {(
                 [
@@ -342,15 +332,11 @@ export function CorteCaja() {
             </div>
             <div className="cash-eq">
               <div>
-                <span>Quedó del corte anterior</span>
-                <b className="num">{money(summary.opening)}</b>
-              </div>
-              <div>
-                <span>+ Efectivo de servicios</span>
+                <span>Efectivo de servicios</span>
                 <b className="num">{money(cashParts.servicios)}</b>
               </div>
               <div>
-                <span>+ Efectivo de ventas</span>
+                <span>Efectivo de ventas</span>
                 <b className="num">{money(cashParts.ventas)}</b>
               </div>
               <div>
@@ -359,31 +345,16 @@ export function CorteCaja() {
               </div>
               {summary.deposited ? (
                 <div>
-                  <span>− Depósitos ya hechos</span>
+                  <span>− Depósitos de este día</span>
                   <b className="num">{money(summary.deposited)}</b>
                 </div>
               ) : null}
               <div className="total">
-                <span>Efectivo que debe haber en la gaveta</span>
+                <span>Cierre de este día</span>
                 <b className="num">{money(summary.expected)}</b>
               </div>
-              <p>
-                Tarjeta {money(rowOf('Tarjeta')?.neto ?? 0)} y transferencia {money(rowOf('Transferencia')?.neto ?? 0)} no están en ese total.
-              </p>
+              <p>Este total es solo del {longDate(date)}. Tarjeta {money(rowOf('Tarjeta')?.neto ?? 0)} y transferencia {money(rowOf('Transferencia')?.neto ?? 0)} no están ahí.</p>
             </div>
-
-            {period.previous ? (
-              <div className="field">
-                <span>Efectivo al empezar</span>
-                <p className="num carry">
-                  {money(period.opening)} <small>queda del corte del {longDate(period.previous.date)}</small>
-                </p>
-              </div>
-            ) : (
-              <Field label="Fondo inicial (Q)">
-                <input className="num" inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} />
-              </Field>
-            )}
 
             <h3 className="step-title">
               <b>1</b> Conteo de efectivo <small>cuántos hay × el valor de cada uno, antes de depositar</small>
@@ -498,7 +469,6 @@ export function CorteCaja() {
             {proposal.withheld > 0 ? (
               <p className="hint">
                 {money(proposal.withheld)} cobrados en efectivo ya salieron de la gaveta en gastos o depósitos. Las boletas piden solo lo que todavía se puede depositar.
-                {summary.opening > 0 ? ` El fondo de ${money(summary.opening)} se queda en caja.` : ''}
               </p>
             ) : null}
             <div className="count-total">
@@ -512,10 +482,7 @@ export function CorteCaja() {
               </div>
             </div>
             {pending ? <p className="close-block">{pending}</p> : <p className="close-ready">La gaveta cuadra con el efectivo. La tarjeta y la transferencia quedan fuera del depósito.</p>}
-            <Flash
-              error={outOfOrder ? 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.' : error}
-              notice={notice}
-            />
+            <Flash error={error} notice={notice} />
             <button type="submit" className="btn btn-primary" disabled={Boolean(pending)}>
               Cerrar caja
             </button>
@@ -740,10 +707,12 @@ function CloseReport({
             <span>Efectivo</span>
             <span />
           </div>
-          <div>
-            <span>Efectivo al empezar</span>
-            <span>{money(summary.opening)}</span>
-          </div>
+          {summary.opening ? (
+            <div>
+              <span>Efectivo al empezar</span>
+              <span>{money(summary.opening)}</span>
+            </div>
+          ) : null}
           <div>
             <span>+ Entradas en efectivo</span>
             <span>{money(summary.cashIn)}</span>
@@ -1103,14 +1072,73 @@ function BankAccounts() {
   )
 }
 
+function AdminCash({ state }: { state: Parameters<typeof depositRollup>[0] }) {
+  const today = isoDate()
+  const roll = depositRollup(state, today)
+  const openFrom = [...roll.rows].reverse().find((row) => row.accumulated === 0)?.date
+  const visible = roll.rows.filter((row) => !openFrom || row.date > openFrom).slice(-21)
+  const differences = roll.rows.filter((row) => row.difference !== null && row.difference !== 0)
+  return (
+    <div className="ledger">
+      <header className="module-bar">
+        <h2>Lo que ve administración</h2>
+        <span>{differences.length ? count(differences.length, 'día con diferencia', 'días con diferencia') : 'Sin diferencias'}</span>
+      </header>
+      <p className="section-note">Cada fila es un día. El acumulado junta esos días para el depósito. Si quien cerró contó otra cosa, la diferencia queda marcada.</p>
+      <Metrics
+        items={[
+          { label: 'Vendieron', value: money(roll.sold), detail: 'Cobros de todos los días, sin pedidos' },
+          { label: 'Van a depositar', value: money(Math.max(0, roll.toDeposit)), detail: 'Efectivo que todavía no tiene boleta', tone: 'ok' },
+          { label: 'Acumulado', value: money(roll.toDeposit), detail: 'Suma de cada día, menos lo ya depositado' },
+          {
+            label: 'Diferencias',
+            value: money(round2(differences.reduce((sum, row) => sum + (row.difference ?? 0), 0))),
+            detail: differences.length ? 'El conteo del informe no cuadra con el día' : 'Los informes cuadran con lo cobrado',
+            tone: differences.length ? 'bad' : undefined,
+          },
+        ]}
+      />
+      {visible.length === 0 ? (
+        <p className="empty empty-inset">Todavía no hay días con cobros.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="biz-table">
+            <thead>
+              <tr>
+                <th>Día</th>
+                <th className="num">Vendieron</th>
+                <th className="num">A depositar</th>
+                <th className="num">Depositado</th>
+                <th className="num">Acumulado</th>
+                <th className="num">Diferencia</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((row) => (
+                <tr key={row.date} className={row.difference !== null && row.difference !== 0 ? 'is-picked' : ''}>
+                  <td>{longDate(row.date)}</td>
+                  <td className="num">{money(row.sold)}</td>
+                  <td className="num">{money(row.toDeposit)}</td>
+                  <td className="num">{money(row.deposited)}</td>
+                  <td className="num">{money(row.accumulated)}</td>
+                  <td className={`num ${row.difference === null || row.difference === 0 ? 'check-ok' : 'check-bad'}`}>
+                    {row.difference === null ? 'Sin cierre' : money(row.difference)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Deposits() {
   const { state, allows, recordDeposit, removeDeposit } = useStore()
   const today = isoDate()
   const onHand = cashOnHand(state, today)
-  const period = cashPeriod(state, today)
-  const closedToday = period.previous?.date === today
-  const stay = closedToday ? onHand : period.opening
-  const suggested = closedToday ? 0 : round2(Math.max(0, onHand - period.opening))
+  const suggested = onHand
   const since = sinceDeposit(state, today)
   const windowMethods = methodBreakdown(state.movements.filter((item) => since.from <= item.date && item.date <= today))
   const deposits = [...(state.deposits ?? [])].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at))
@@ -1130,21 +1158,17 @@ function Deposits() {
         <div>
           <div className="statement">
             <div>
-              <span>Efectivo en caja hoy</span>
+              <span>Efectivo de cada día, ya sumado</span>
               <span>{money(onHand)}</span>
             </div>
-            <div>
-              <span>Fondo que se queda en caja</span>
-              <span>− {money(stay)}</span>
-            </div>
             <div className="total">
-              <span>Efectivo que se puede depositar</span>
+              <span>Total a depositar</span>
               <span>{money(suggested)}</span>
             </div>
           </div>
           <div className="statement">
             <div className="head">
-              <span>Cobrado desde el {longDate(since.from)}</span>
+              <span>Cobrado después del último depósito</span>
               <span />
             </div>
             {windowMethods.map((row) => (
@@ -1171,7 +1195,7 @@ function Deposits() {
             }
             setError('')
             setNotice(`Depósito de ${money(result.value.amount)} registrado. El efectivo en caja bajó.`)
-            const remaining = round2(Math.max(0, onHand - result.value.amount - stay))
+            const remaining = round2(Math.max(0, onHand - result.value.amount))
             setForm({ date: today, amount: remaining > 0 ? String(remaining) : '', bank: form.bank, reference: '', note: '' })
           }}
         >

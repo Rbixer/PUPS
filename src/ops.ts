@@ -1554,29 +1554,25 @@ export function countTotals(count?: CashCount) {
   return { bills: bills / 100, coins: coins / 100, total: (bills + coins) / 100 }
 }
 
-/** Corte anterior al día, el primer día que cubre el siguiente y con cuánto efectivo arranca. */
+/** Corte anterior al día. El cierre de un día ya no arranca con ese efectivo: la suma vive en el depósito. */
 export function cashPeriod(state: Pick<AppState, 'cashCloses' | 'settings'>, date: string) {
   const previous = (state.cashCloses ?? [])
     .filter((item) => item.date < date)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.closedAt || '').localeCompare(a.closedAt || ''))[0]
   return {
     previous,
-    from: previous ? addDays(previous.date, 1) : date,
+    from: date,
     opening: previous ? round2(previous.counted - (previous.depositedAtClose ?? 0)) : (state.settings.cashFloat ?? 0),
   }
 }
 
-/** Periodo de un corte. Si ese día ya se cerró, el siguiente arranca con lo que quedó y no vuelve a contar lo anterior. */
-export function closeWindow(state: AppState, date: string, openingInput = 0) {
+/** Un cierre es solo ese día. Si ese día ya se cerró y es el último, el otro corte cuenta lo que entró después. */
+export function closeWindow(state: AppState, date: string, _openingInput = 0) {
   const again = openAfterClose(state, date)
-  const period = cashPeriod(state, date)
-  const previous = again ? newestClose(state) : period.previous
-  const from = again ? date : period.from
-  const opening = again && previous ? round2(previous.counted - (previous.depositedAtClose ?? 0)) : previous ? period.opening : openingInput
+  const previous = again ? newestClose(state) : undefined
   const since = previous?.closedAt || ''
-  const movements = again && previous ? state.movements.filter((item) => item.at && item.at >= since) : state.movements
-  const deposits = again && previous ? (state.deposits ?? []).filter((item) => item.at >= since && item.closeId !== previous.id) : state.deposits
-  return { again, previous, summary: cashSummary(movements, date, opening, { from, deposits }) }
+  const movements = again && previous ? state.movements.filter((item) => item.date === date && item.at && item.at >= since) : state.movements
+  return { again, previous, summary: cashSummary(movements, date, 0, { from: date }) }
 }
 
 /**
@@ -1655,15 +1651,12 @@ export function depositSuggestion(
   }
 }
 
-/** Un resumen por día. El día siguiente arranca con el efectivo con el que cerró el anterior. */
+/** Un resumen por día, sin arrastrar el efectivo de los días anteriores. */
 export function dailyCash(movements: Movement[], deposits: CashDeposit[], from: string, to: string, opening: number) {
   const days: CashSummary[] = []
   if (!from || !to || from > to) return days
-  let carry = round2(opening)
   for (let day = from; days.length < 400 && day <= to; day = addDays(day, 1)) {
-    const summary = cashSummary(movements, day, carry, { deposits })
-    days.push(summary)
-    carry = summary.expected
+    days.push(cashSummary(movements, day, day === from ? opening : 0, { deposits }))
   }
   return days
 }
@@ -1690,10 +1683,7 @@ export function closeCash(
   input: { date: string; opening: number; counted: number; note: string; userId?: string; count?: CashCount; slips?: SlipInput[] },
 ): Op<CashClose> {
   if (input.date > isoDate()) return fail('No se puede cerrar un día que todavía no llega.')
-  if ((state.cashCloses ?? []).some((item) => item.date > input.date)) {
-    return fail('Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.')
-  }
-  const { previous, summary } = closeWindow(state, input.date, input.opening)
+  const { summary } = closeWindow(state, input.date, input.opening)
   const opening = summary.opening
   if (!Number.isFinite(opening) || opening < 0) return fail('El fondo de caja no es válido.')
   let count: CashCount | undefined
@@ -1776,7 +1766,6 @@ export function closeCash(
     patch: {
       cashCloses: [close, ...(state.cashCloses ?? [])],
       ...(deposits.length ? { deposits: [...deposits, ...(state.deposits ?? [])] } : {}),
-      ...(previous ? {} : { settings: { ...state.settings, cashFloat: summary.opening } }),
     },
   }
 }
@@ -2075,8 +2064,6 @@ export function auditIncoming(
   const knownCloses = new Set((before.cashCloses ?? []).map((item) => item.id))
   for (const close of after.cashCloses ?? []) {
     if (knownCloses.has(close.id)) continue
-    const keptLater = (before.cashCloses ?? []).some((item) => item.date > close.date && (after.cashCloses ?? []).some((next) => next.id === item.id))
-    if (keptLater) return 'Ese día es anterior al último corte. Los cortes se cierran en orden; si un día no se cerró, el siguiente lo incluye.'
     if (close.date > isoDate()) return 'No se puede cerrar un día que todavía no llega.'
     // Desde esta fecha el corte trae conteo y boletas. Uno anterior puede venir de un respaldo viejo.
     const detailed = close.date >= '2026-12-02'
@@ -2143,17 +2130,46 @@ export function auditIncoming(
   return null
 }
 
-/** Efectivo en caja hoy: lo que contó el último corte más lo que entró y salió después. */
+export type DepositDay = {
+  date: string
+  /** Cobrado ese día, en todos los métodos. */
+  sold: number
+  /** Efectivo de ese día que corresponde depositar, antes de restar las boletas. */
+  toDeposit: number
+  deposited: number
+  /** Lo que sigue sin depositar al terminar ese día. */
+  accumulated: number
+  /** Suma de las diferencias de los cierres de ese día. Vacío si todavía no hay cierre. */
+  difference: number | null
+}
+
+/** La suma de los días. Cada cierre es de un solo día; aquí se junta lo que falta depositar. */
+export function depositRollup(state: Pick<AppState, 'movements' | 'deposits' | 'cashCloses'>, today = isoDate()): { rows: DepositDay[]; sold: number; toDeposit: number } {
+  const dates = new Set<string>()
+  for (const item of state.movements) if (item.date <= today) dates.add(item.date)
+  for (const item of state.deposits ?? []) if (item.date <= today) dates.add(item.date)
+  for (const item of state.cashCloses ?? []) if (item.date <= today) dates.add(item.date)
+  let accumulated = 0
+  const rows = [...dates].sort().map((date) => {
+    const summary = cashSummary(state.movements, date, 0, { deposits: state.deposits })
+    const toDeposit = round2(summary.cashIn - summary.cashOut)
+    accumulated = round2(accumulated + toDeposit - summary.deposited)
+    const closes = (state.cashCloses ?? []).filter((item) => item.date === date)
+    return {
+      date,
+      sold: summary.income,
+      toDeposit,
+      deposited: summary.deposited,
+      accumulated,
+      difference: closes.length ? round2(closes.reduce((sum, item) => sum + item.difference, 0)) : null,
+    }
+  })
+  return { rows, sold: round2(rows.reduce((sum, row) => sum + row.sold, 0)), toDeposit: accumulated }
+}
+
+/** Efectivo que todavía no se ha depositado, sumando cada día por separado. */
 export function cashOnHand(state: AppState, today = isoDate()) {
-  const period = cashPeriod(state, addDays(today, 1))
-  if (period.previous?.date === today) {
-    const left = round2(period.previous.counted - (period.previous.depositedAtClose ?? 0))
-    const since = period.previous.closedAt
-    const movements = state.movements.filter((item) => item.at && since && item.at >= since)
-    const deposits = (state.deposits ?? []).filter((item) => item.at >= since && item.closeId !== period.previous?.id)
-    return cashSummary(movements, today, left, { from: today, deposits }).expected
-  }
-  return cashSummary(state.movements, today, period.opening, { from: period.from, deposits: state.deposits }).expected
+  return Math.max(0, depositRollup(state, today).toDeposit)
 }
 
 /** Cobrado desde el día siguiente al último depósito, para saber qué cubre el próximo. */

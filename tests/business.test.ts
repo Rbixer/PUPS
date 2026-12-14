@@ -464,28 +464,30 @@ describe('corte de caja', () => {
   it('cuenta el efectivo esperado y deja hacer otro corte el mismo día', () => {
     const seed = createSeed()
     const date = seed.movements[0].date
-    const summary = ops.cashSummary(seed.movements, date, 500)
+    const summary = ops.cashSummary(seed.movements, date, 0, { from: date })
     const efectivo = seed.movements.filter((item) => item.date === date && item.method === 'Efectivo')
-    const expected = 500 + efectivo.reduce((sum, item) => sum + (item.type === 'ingreso' ? item.amount : -item.amount), 0)
+    const expected = efectivo.reduce((sum, item) => sum + (item.type === 'ingreso' ? item.amount : -item.amount), 0)
     expect(summary.expected).toBe(expected)
     expect(ops.closeCash(seed, { date, opening: 500, counted: expected - 5, note: '' }).ok).toBe(false)
     const closed = apply(seed, ops.closeCash(seed, { date, opening: 500, counted: expected, note: '' }))
     expect(closed.value.difference).toBe(0)
-    const second = apply(closed.state, ops.closeCash(closed.state, { date, opening: expected, counted: expected, note: '' }))
+    expect(closed.value.opening).toBe(0)
+    const second = apply(closed.state, ops.closeCash(closed.state, { date, opening: expected, counted: 0, note: '' }))
     expect(second.value.cashIn).toBe(0)
-    expect(second.value.opening).toBe(expected)
+    expect(second.value.opening).toBe(0)
+    expect(second.value.expected).toBe(0)
     expect(second.state.cashCloses?.find((item) => item.id === closed.value.id)?.expected).toBe(closed.value.expected)
     expect(ops.recordSale(closed.state, { clientName: '', phone: '', date, lines: [{ name: 'Cargo', qty: 1, price: 100 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
   })
 
   it('un día ya cubierto sigue cerrado y el corte nuevo no lo repite', () => {
     const base = { ...createSeed(), movements: [], cashCloses: [], deposits: [], sales: [] }
-    const first = apply(base, ops.closeCash(base, { date: '2026-01-06', opening: 200, counted: 200, note: '' }))
+    const first = apply(base, ops.closeCash(base, { date: '2026-01-06', opening: 200, counted: 0, note: '' }))
     const ranged = { ...first.value, from: '2026-01-04' }
     const state = { ...first.state, cashCloses: [ranged] }
     expect(ops.recordSale(state, { clientName: '', phone: '', date: '2026-01-04', lines: [{ name: 'Cargo', qty: 1, price: 80 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
-    const next = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 200, counted: 200, note: '' }))
-    expect(next.value.opening).toBe(200)
+    const next = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 200, counted: 0, note: '' }))
+    expect(next.value.opening).toBe(0)
     expect(next.value.cashIn).toBe(0)
     expect(next.state.cashCloses?.find((item) => item.id === ranged.id)?.expected).toBe(ranged.expected)
   })
@@ -503,18 +505,22 @@ describe('corte de caja', () => {
   })
   const quiet = (): AppState => ({ ...createSeed(), movements: [], cashCloses: [], deposits: [], settings: { ...createSeed().settings, cashFloat: 200 } })
 
-  it('acumula el efectivo de un corte al siguiente e incluye los días sin corte', () => {
+  it('cada cierre es solo de su día y el depósito acumula los días', () => {
     let state: AppState = { ...quiet(), movements: [cash('2026-01-05', 100, { folio: 1 }), cash('2026-01-06', 50, { folio: 2 }), cash('2026-01-07', 30, { folio: 3 })] }
-    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 300, note: '' })).state
-    const second = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 380, note: '' }))
-    expect(second.value).toMatchObject({ from: '2026-01-06', opening: 300, expected: 380, difference: 0 })
-    const days = ops.dailyCash(state.movements, [], '2026-01-06', '2026-01-07', 300)
+    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 100, note: '' })).state
+    const monday = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 30, note: '' }))
+    expect(monday.value).toMatchObject({ opening: 0, expected: 30, difference: 0 })
+    expect(monday.value.from).toBeUndefined()
+    expect(ops.closedOn(monday.state, '2026-01-06')).toBe(false)
+    const tuesday = apply(monday.state, ops.closeCash(monday.state, { date: '2026-01-06', opening: 0, counted: 50, note: '' }))
+    expect(tuesday.value).toMatchObject({ opening: 0, expected: 50, difference: 0 })
+    const days = ops.dailyCash(state.movements, [], '2026-01-06', '2026-01-07', 0)
     expect(days.map((day) => [day.date, day.expected])).toEqual([
-      ['2026-01-06', 350],
-      ['2026-01-07', 380],
+      ['2026-01-06', 50],
+      ['2026-01-07', 30],
     ])
-    expect(ops.closedOn(second.state, '2026-01-06')).toBe(true)
-    expect(ops.recordSale(second.state, { clientName: '', phone: '', date: '2026-01-06', lines: [{ name: 'Baño', qty: 1, price: 100 }], discount: 0, method: 'Efectivo' }).ok).toBe(false)
+    expect(ops.depositRollup(tuesday.state, '2026-01-07')).toMatchObject({ toDeposit: 180, sold: 180 })
+    expect(ops.cashOnHand(tuesday.state, '2026-01-07')).toBe(180)
   })
 
   it('el PDF del corte resta tarjeta, cheque y transferencia de la venta y lista los gastos', () => {
@@ -528,9 +534,34 @@ describe('corte de caja', () => {
       cash('2026-01-07', 10, { folio: 5, method: 'Cheque' }),
     ]
     let state = { ...quiet(), movements }
-    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 200, note: '' })).state
-    const closed = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 290, note: '' })).value
-    expect(closed.from).toBe('2026-01-06')
+    const sixth = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 0, counted: 35, note: '' })).value
+    state = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 0, counted: 35, note: '' })).state
+    const closed = apply(state, ops.closeCash(state, { date: '2026-01-07', opening: 0, counted: 55, note: 'Conteo', count: { bills: { '100': 2 }, coins: { '0.5': 4 } } })).value
+    expect(closed.from).toBeUndefined()
+    const earlier = closeDaySheets(
+      { ...sixth, count: { bills: {}, coins: {} }, closedLabel: 'Cerrado' },
+      movements,
+      {
+        number: 1,
+        responsable: 'Isabella Dominguez',
+        recibe: 'Monica Martinez',
+        accounts: [
+          { id: 'servicios', name: 'Servicios', bank: 'Industrial', number: '1234567890', use: 'servicios', active: true },
+          { id: 'ventas', name: 'Ventas', bank: 'Banrural', number: '0987654321', use: 'ventas', active: true },
+          { id: 'vieja', name: 'Vieja', bank: 'G&T', number: '555', use: 'ambas', active: false },
+        ],
+      },
+    )
+    expect(earlier).toHaveLength(1)
+    expect(earlier[0]).toMatchObject({
+      date: '2026-01-06',
+      ventaTotal: 90,
+      nonCash: 40,
+      productos: 0,
+      entregar: 50,
+      expenseTotal: 15,
+      float: 0,
+    })
     const sheets = closeDaySheets(
       { ...closed, count: { bills: { '100': 2 }, coins: { '0.5': 4 } }, closedLabel: 'Cerrado' },
       movements,
@@ -545,23 +576,11 @@ describe('corte de caja', () => {
         ],
       },
     )
-    expect(sheets.map((item) => item.date)).toEqual(['2026-01-06', '2026-01-07'])
-    expect(sheets[0]).toMatchObject({
-      ventaTotal: 90,
-      nonCash: 40,
-      productos: 0,
-      entregar: 50,
-      expenseTotal: 15,
-      float: 200,
-    })
-    expect(sheets[0].payments.find((row) => row.label === 'TARJETAS')).toMatchObject({ qty: 1, amount: 40 })
-    expect(sheets[0].payments.find((row) => row.label === 'TRANSFERENCIAS / DEPÓSITOS')).toMatchObject({ qty: 0, amount: 0 })
-    expect(sheets[0].expenses.map((row) => row.concept)).toEqual(['Shampoo de uso'])
-    expect(sheets[0].bills.every((row) => row.qty === 0)).toBe(true)
-    expect(sheets[1]).toMatchObject({ ventaTotal: 65, nonCash: 10, productos: 25, entregar: 55, float: 235 })
-    expect(sheets[1].payments.find((row) => row.label === 'CHEQUES')).toMatchObject({ amount: 10 })
-    expect(sheets[1].bills.find((row) => row.label === 'Q 100.00')).toMatchObject({ qty: 2, amount: 200 })
-    expect(sheets[1].coins.find((row) => row.label === 'Q 0.50')).toMatchObject({ qty: 4, amount: 2 })
+    expect(sheets.map((item) => item.date)).toEqual(['2026-01-07'])
+    expect(sheets[0]).toMatchObject({ ventaTotal: 65, nonCash: 10, productos: 25, entregar: 55, float: 0 })
+    expect(sheets[0].payments.find((row) => row.label === 'CHEQUES')).toMatchObject({ amount: 10 })
+    expect(sheets[0].bills.find((row) => row.label === 'Q 100.00')).toMatchObject({ qty: 2, amount: 200 })
+    expect(sheets[0].coins.find((row) => row.label === 'Q 0.50')).toMatchObject({ qty: 4, amount: 2 })
     expect(sheets[0].accounts).toEqual([
       { name: 'Servicios · Industrial', number: '1234567890' },
       { name: 'Ventas · Banrural', number: '0987654321' },
@@ -569,26 +588,26 @@ describe('corte de caja', () => {
     const file = new TextDecoder('latin1').decode(cashClosePdf({ title: 'Corte de caja', days: sheets }))
     const hex = (value: string) => [...value].map((char) => char.charCodeAt(0).toString(16).padStart(2, '0')).join('')
     expect(file.startsWith('%PDF-1.4')).toBe(true)
-    expect(file).toContain('/Count 2')
+    expect(file).toContain('/Count 1')
     expect(file).toContain(hex('TOTAL A ENTREGAR'))
     expect(file).toContain(hex('GASTOS DEL'))
     expect(file).toContain(hex('CUENTAS DE DEPÓSITO'))
     expect(file).toContain(hex('1234567890'))
     expect(file).toContain(hex('0987654321'))
-    expect(file).toContain(hex('Shampoo de uso'))
+    expect(file).not.toContain(hex('Shampoo de uso'))
     expect(file).toContain(hex('Isabella Dominguez'))
-    expect(file).toContain(hex(longDate('2026-01-06')))
+    expect(file).toContain(hex(longDate('2026-01-07')))
   })
 
-  it('un depósito baja el efectivo esperado y queda fuera de los gastos', () => {
+  it('el depósito acumula los días y el cierre del día siguiente no los vuelve a sumar', () => {
     let state: AppState = { ...quiet(), movements: [cash('2026-01-05', 1000, { folio: 1 })] }
-    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 1200, note: '' })).state
+    state = apply(state, ops.closeCash(state, { date: '2026-01-05', opening: 200, counted: 1000, note: '' })).state
     expect(ops.recordDeposit(state, { date: '2026-01-05', amount: 900, bank: 'BI', reference: '1', note: '' }).ok).toBe(false)
     expect(ops.recordDeposit(state, { date: '2026-01-06', amount: 900, bank: 'BI', reference: '', note: '' }).ok).toBe(false)
     state = apply(state, ops.recordDeposit(state, { date: '2026-01-06', amount: 1000, bank: 'BI', reference: '77', note: '' })).state
-    expect(ops.cashOnHand(state, '2026-01-06')).toBe(200)
-    const close = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 0, counted: 200, note: '' })).value
-    expect(close).toMatchObject({ deposited: 1000, expected: 200, cashOut: 0 })
+    expect(ops.cashOnHand(state, '2026-01-06')).toBe(0)
+    const close = apply(state, ops.closeCash(state, { date: '2026-01-06', opening: 0, counted: 0, note: '' })).value
+    expect(close).toMatchObject({ deposited: 0, expected: 0, cashOut: 0, opening: 0 })
     expect(ops.removeDeposit({ ...state, cashCloses: [close, ...state.cashCloses!] }, state.deposits![0].id).ok).toBe(false)
   })
 
@@ -769,3 +788,4 @@ describe('alertas', () => {
     expect(buildAlerts(soonOnly, admin, today).find((item) => item.id === 'inventario-vence')?.title).toBe('1 producto por vencer')
   })
 })
+
