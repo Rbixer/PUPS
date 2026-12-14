@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { expiringStock, EXPIRY_WINDOW } from '../alerts'
 import { InventoryLoad } from '../components/InventoryLoad'
 import { amountOf, Field, Flash, Metrics, Tabs, Tag } from '../components/ui'
 import { addDays, count, isoDate, longDate, money, newId } from '../format'
+import { shrinkImage } from '../image'
 import { round2 } from '../ops'
 import { categoryNames, shelfOf } from '../shop'
 import { useStore } from '../store'
@@ -227,9 +228,26 @@ function Kardex({
     cost: item.cost !== undefined ? String(item.cost) : '',
     category: item.category,
     expiresOn: item.expiresOn ?? '',
+    sku: item.sku ?? '',
+    image: item.image ?? '',
   })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
+  async function onPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const image = await shrinkImage(file)
+      setLimits((current) => ({ ...current, image }))
+      setError('')
+      setNotice('Foto lista. Toca Guardar para dejarla en el producto.')
+    } catch {
+      setNotice('')
+      setError('No se pudo leer esa foto. Prueba con otra en formato JPG o PNG.')
+    }
+  }
 
   return (
     <div className="ledger">
@@ -289,6 +307,8 @@ function Kardex({
                 ...item,
                 category: limits.category,
                 expiresOn: limits.expiresOn,
+                sku: limits.sku.trim(),
+                image: limits.image,
                 minStock: limits.minStock.trim() ? amountOf(limits.minStock) : undefined,
                 ...(canAdjust ? { cost: limits.cost.trim() ? amountOf(limits.cost) : undefined } : {}),
               })
@@ -316,7 +336,30 @@ function Kardex({
                   <input className="num" inputMode="decimal" value={limits.cost} onChange={(event) => setLimits({ ...limits, cost: event.target.value })} />
                 </Field>
               ) : null}
-              <button type="submit" className="btn btn-ghost btn-sm">
+              <Field label="Código de barras">
+                <input
+                  className="num"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={limits.sku}
+                  onChange={(event) => setLimits({ ...limits, sku: event.target.value })}
+                  placeholder="Escanéalo o escríbelo"
+                />
+              </Field>
+            </div>
+            <div className="biz-row product-photo-row">
+              {limits.image ? <img className="product-photo-preview" src={limits.image} alt={`Foto de ${item.name}`} /> : <span className="product-photo-empty">Sin foto</span>}
+              <div className="product-photo-actions">
+                <label className="btn btn-ghost btn-sm">
+                  {limits.image ? 'Cambiar foto' : 'Subir foto'}
+                  <input type="file" accept="image/*" hidden onChange={(event) => void onPhoto(event)} />
+                </label>
+                <label className="btn btn-ghost btn-sm">
+                  Tomar foto
+                  <input type="file" accept="image/*" capture="environment" hidden onChange={(event) => void onPhoto(event)} />
+                </label>
+              </div>
+              <button type="submit" className="btn btn-primary btn-sm">
                 Guardar
               </button>
             </div>

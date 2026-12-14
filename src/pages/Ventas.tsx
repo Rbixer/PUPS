@@ -226,6 +226,16 @@ function Register() {
             placeholder="Buscar productos..."
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              const code = query.trim().toLowerCase()
+              if (!code) return
+              const match = products.find((item) => item.sku?.trim().toLowerCase() === code)
+              if (!match) return
+              event.preventDefault()
+              add(match.id)
+              setQuery('')
+            }}
             aria-label="Buscar productos"
           />
           <div className="pos-cats" role="tablist" aria-label="Categorías">

@@ -1,3 +1,4 @@
+import QRCode from 'qrcode'
 import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -52,6 +53,36 @@ function armConstanciaPrint() {
   on()
   window.addEventListener('beforeprint', on)
   window.addEventListener('afterprint', off)
+}
+
+/** El QR se arma aquí, sin pedirlo a otra página: así sale siempre al imprimir y al guardar el PDF. */
+function qrJpegUrl(text: string) {
+  const canvas = document.createElement('canvas')
+  return QRCode.toDataURL(canvas, text, { type: 'image/jpeg', margin: 2, width: 360, errorCorrectionLevel: 'M' })
+}
+
+/** QR en SVG, armado al momento: está listo antes de abrir el cuadro de imprimir. */
+function qrSvgUrl(text: string) {
+  try {
+    const qr = QRCode.create(text, { errorCorrectionLevel: 'M' })
+    const size = qr.modules.size
+    const margin = 2
+    let path = ''
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        if (qr.modules.data[y * size + x]) path += `M${x + margin} ${y + margin}h1v1h-1z`
+      }
+    }
+    const side = size + margin * 2
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><rect width="${side}" height="${side}" fill="#fff"/><path d="${path}" fill="#17191d"/></svg>`
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  } catch {
+    return ''
+  }
+}
+
+function useQr(text: string) {
+  return useMemo(() => (text ? qrSvgUrl(text) : ''), [text])
 }
 
 function markLabel(value: Mark) {
@@ -231,6 +262,8 @@ export function Constancia({
     )
     const withPhoto = PHOTO_SLOTS.filter(({ index }) => Boolean(report.photos[index]?.trim())).length
     const photos = loaded.flatMap((item) => (item.jpeg ? [{ label: item.label, jpeg: item.jpeg }] : []))
+    const conformeLink = `${window.location.origin}/conforme/${token}`
+    const qr = report.ackedAt ? null : await loadJpeg(await qrJpegUrl(conformeLink).catch(() => ''))
     const bytes = constanciaPdf({
       folio: appointment.folio,
       when: `${longDate(appointment.date)} · ${appointment.time}`,
@@ -250,7 +283,8 @@ export function Constancia({
       recommendations: report.recommendations,
       cancelReason: cancelNote,
       photos,
-      conformeUrl: `${window.location.origin}/conforme/${token}`,
+      conformeUrl: conformeLink,
+      qr: qr ?? undefined,
       ackedLabel: report.ackedAt ? `El cliente marcó Conforme el ${longDate(report.ackedAt.slice(0, 10))}.` : '',
     })
     const result = await saveConstanciaPdf(bytes, filename)
@@ -277,9 +311,7 @@ export function Constancia({
   const egresoPicked = pickedItems(EGRESO_ITEMS, report.egreso)
   const ackToken = report.ackToken || ''
   const conformeUrl = ackToken ? `${typeof window !== 'undefined' ? window.location.origin : ''}/conforme/${ackToken}` : ''
-  const qrSrc = conformeUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=8&data=${encodeURIComponent(conformeUrl)}`
-    : ''
+  const qrSrc = useQr(conformeUrl)
 
   const sheet = (
     <div className={embedded ? 'constancia-page' : 'report-shell'}>

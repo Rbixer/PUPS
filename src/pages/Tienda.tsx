@@ -159,6 +159,9 @@ export function Tienda() {
               placeholder="Aviso para reponer"
             />
           </Field>
+          <Field label="Código de barras">
+            <input className="num" inputMode="numeric" autoComplete="off" value={form.sku ?? ''} onChange={(event) => setForm({ ...form, sku: event.target.value })} placeholder="Escanéalo o escríbelo" />
+          </Field>
           <Field label="Vence">
             <input type="date" value={form.expiresOn ?? ''} onChange={(event) => setForm({ ...form, expiresOn: event.target.value })} />
           </Field>

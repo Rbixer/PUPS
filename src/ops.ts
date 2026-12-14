@@ -584,11 +584,15 @@ export function saveProduct(state: AppState, product: CatalogItem, canCost = tru
   if (!Number.isFinite(product.price) || product.price < 0) return fail('El precio no es válido.')
   if (!Number.isFinite(product.stock) || product.stock < 0) return fail('La existencia no es válida.')
   if (product.cost !== undefined && (!Number.isFinite(product.cost) || product.cost < 0)) return fail('El costo no es válido.')
-  if (product.kind !== 'insumo' && !product.image.trim()) return fail('El producto necesita una foto.')
+  if (product.kind !== 'insumo' && product.active !== false && !product.image.trim()) return fail('El producto necesita una foto para salir en la portada.')
   const expiresOn = product.expiresOn?.trim() ?? ''
   if (product.expiresOn !== undefined && expiresOn && !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) return fail('La fecha de vencimiento no es válida.')
   const products = shelfOf(state.products).map((item) => ({ ...item }))
   const previous = products.find((item) => item.id === product.id)
+  const code = product.sku?.trim().toLowerCase() ?? ''
+  if (code && code !== (previous?.sku?.trim().toLowerCase() ?? '') && products.some((item) => item.id !== product.id && item.sku?.trim().toLowerCase() === code)) {
+    return fail('Ese código de barras ya es de otro producto.')
+  }
   if (previous && product.cost !== undefined && round2(product.cost) !== (previous.cost ?? undefined) && !canCost) {
     return fail('Cambiar el costo necesita permiso para ajustar stock y costos.')
   }

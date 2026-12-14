@@ -24,6 +24,8 @@ export type ConstanciaPdfInput = {
   cancelReason?: string
   photos: { label: string; jpeg: Uint8Array }[]
   conformeUrl: string
+  /** QR del conforme en JPEG; si falta, el PDF lleva solo el enlace. */
+  qr?: Uint8Array
   ackedLabel: string
 }
 
@@ -118,6 +120,17 @@ export function constanciaPdf(input: ConstanciaPdfInput) {
   if (input.ackedLabel) write(input.ackedLabel, 10, true, '17191D')
   else if (input.conformeUrl) {
     write('Conforme', 8, true, '5C6168')
+    const qr = input.qr ? jpegSize(input.qr) : null
+    if (input.qr && qr) {
+      const side = 78
+      need(side + 6)
+      const bottom = cursor - side
+      const name = `Im${page.images.length + 1}`
+      page.images.push({ name, data: input.qr, width: qr.width, height: qr.height })
+      page.commands.push(`q ${num(side)} 0 0 ${num(side)} ${num(MARGIN)} ${num(bottom)} cm /${name} Do Q`)
+      cursor = bottom - 6
+      write('Escanea el código con el celular o abre este enlace:', 9, false, '5C6168')
+    }
     write(input.conformeUrl, 9, false, '17191D')
   }
   gap(8)
