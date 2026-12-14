@@ -162,9 +162,12 @@ export function ControlGeneral() {
 }
 
 function CashReport({ state }: { state: Parameters<typeof depositRollup>[0] }) {
-  const roll = depositRollup(state, isoDate())
+  const today = isoDate()
+  const [day, setDay] = useState('')
+  const roll = depositRollup(state, today)
   const openFrom = [...roll.rows].reverse().find((row) => row.accumulated === 0)?.date
-  const visible = roll.rows.filter((row) => !openFrom || row.date > openFrom).slice(-21)
+  const recent = roll.rows.filter((row) => !openFrom || row.date > openFrom).slice(-21)
+  const visible = day ? roll.rows.filter((row) => row.date === day) : recent
   const differences = roll.rows.filter((row) => row.difference !== null && row.difference !== 0)
   return (
     <div className="ledger">
@@ -173,6 +176,17 @@ function CashReport({ state }: { state: Parameters<typeof depositRollup>[0] }) {
         <span>{differences.length ? count(differences.length, 'día con diferencia', 'días con diferencia') : 'Sin diferencias'}</span>
       </header>
       <p className="section-note">Lo vendido, lo que falta depositar y el acumulado. Si en un cierre contaron otra cosa, la diferencia queda marcada.</p>
+      <div className="cash-find">
+        <label className="field">
+          <span>Buscar por fecha</span>
+          <input type="date" value={day} max={today} onChange={(event) => setDay(event.target.value)} />
+        </label>
+        {day ? (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDay('')}>
+            Ver recientes
+          </button>
+        ) : null}
+      </div>
       <Metrics
         items={[
           { label: 'Vendieron', value: money(roll.sold), detail: 'Cobros de todos los días, sin pedidos' },
@@ -187,7 +201,7 @@ function CashReport({ state }: { state: Parameters<typeof depositRollup>[0] }) {
         ]}
       />
       {visible.length === 0 ? (
-        <p className="empty empty-inset">Todavía no hay días con cobros.</p>
+        <p className="empty empty-inset">{day ? 'Ese día no tiene cobros, depósitos ni cierre.' : 'Todavía no hay días con cobros.'}</p>
       ) : (
         <div className="table-wrap">
           <table className="biz-table">
