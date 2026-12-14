@@ -24,8 +24,6 @@ type CartLine = {
   employeeName?: string
 }
 
-const PAGE = 60
-
 function numberOf(text: string) {
   const value = amountOf(text)
   return Number.isFinite(value) ? value : 0
@@ -37,7 +35,7 @@ export function Ventas() {
   const [tab, setTab] = useState<'pos' | 'historial' | 'pedidos'>('pos')
   const pending = state.movements.filter((item) => item.type === 'ingreso' && item.method === 'Pedido')
   return (
-    <section className="stack">
+    <section className={tab === 'pos' ? 'stack pos-page' : 'stack'}>
       <header className="page-head">
         <div>
           <p className="eyebrow">Ventas y caja</p>
@@ -65,7 +63,6 @@ function Register() {
   const products = shelfOf(state.products).filter((item) => item.kind !== 'insumo')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string>('Todo')
-  const [shown, setShown] = useState(PAGE)
   const [cart, setCart] = useState<CartLine[]>([])
   const [client, setClient] = useState({ name: '', nit: 'CF', phone: '' })
   const [service, setService] = useState({ name: '', price: '', code: '' })
@@ -79,7 +76,7 @@ function Register() {
   const needle = query.trim().toLowerCase()
   const visible = products
     .filter((item) => (category === 'Todo' || item.category === category) && (!needle || `${item.name} ${item.detail} ${item.sku ?? ''}`.toLowerCase().includes(needle)))
-    .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
+    .sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
   const soldOut = visible.filter((item) => item.stock <= 0).length
   const subtotal = round2(cart.reduce((sum, line) => sum + line.qty * line.price, 0))
   const off = Math.max(0, amountOf(discount) || 0)
@@ -222,30 +219,18 @@ function Register() {
 
   return (
     <div className="pos">
-      <div className="ledger">
+      <div className="ledger pos-shelf">
         <div className="pos-tools">
           <input
             type="search"
-            placeholder="Buscar producto o código"
+            placeholder="Buscar productos..."
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setShown(PAGE)
-            }}
-            aria-label="Buscar producto"
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Buscar productos"
           />
-          <div className="tabs" role="tablist" aria-label="Categorías">
+          <div className="pos-cats" role="tablist" aria-label="Categorías">
             {['Todo', ...categoryNames(state.settings)].map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="tab"
-                aria-selected={category === name}
-                onClick={() => {
-                  setCategory(name)
-                  setShown(PAGE)
-                }}
-              >
+              <button key={name} type="button" role="tab" className="pos-cat" aria-selected={category === name} onClick={() => setCategory(name)}>
                 {name}
               </button>
             ))}
@@ -253,32 +238,37 @@ function Register() {
         </div>
         <p className="pos-count">
           {count(visible.length, 'producto', 'productos')}
-          {soldOut ? ` · ${soldOut} agotados` : ''}. Elige uno de la lista para agregarlo.
+          {soldOut ? ` · ${count(soldOut, 'agotado', 'agotados')}` : ''}
         </p>
-        {visible.length === 0 ? <p className="empty empty-inset">Sin productos con ese filtro.</p> : null}
-        <ul className="pos-list" aria-label="Inventario">
-          {visible.slice(0, shown).map((item) => {
-            const inCart = cart.find((line) => line.productId === item.id)?.qty ?? 0
-            const left = Math.max(0, item.stock) - inCart
-            return (
-              <li key={item.id} className={left <= 0 ? 'is-out' : ''}>
-                <button type="button" disabled={left <= 0} onClick={() => add(item.id)} aria-label={`Agregar ${item.name}`}>
-                  <span className="pos-name">
-                    <strong>{item.name}</strong>
-                    <small>{[item.category, item.sku].filter(Boolean).join(' · ')}</small>
+        {visible.length === 0 ? (
+          <p className="empty empty-inset">Sin productos con ese filtro.</p>
+        ) : (
+          <div className="pos-grid" role="list" aria-label="Inventario">
+            {visible.map((item) => {
+              const inCart = cart.find((line) => line.productId === item.id)?.qty ?? 0
+              const left = Math.max(0, item.stock) - inCart
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="listitem"
+                  className={`pos-item${item.image ? ' has-photo' : ''}${left <= 0 ? ' is-out' : ''}${inCart ? ' is-in' : ''}`}
+                  disabled={left <= 0}
+                  onClick={() => add(item.id)}
+                  aria-label={`Agregar ${item.name}`}
+                >
+                  {item.image ? <img src={item.image} alt="" /> : null}
+                  <strong>{item.name}</strong>
+                  <span>
+                    <b className="num">{money(item.price)}</b>
+                    {left <= 0 ? 'Agotado' : null}
                   </span>
-                  <b className="num">{money(item.price)}</b>
-                  <span className={`pos-stock ${left <= 0 ? 'out' : ''}`}>{left <= 0 ? 'Agotado' : `${left} disp.`}</span>
+                  {inCart ? <b className="pos-badge">{inCart}</b> : null}
                 </button>
-              </li>
-            )
-          })}
-        </ul>
-        {visible.length > shown ? (
-          <button type="button" className="btn btn-ghost pos-more" onClick={() => setShown((value) => value + PAGE)}>
-            Ver más ({visible.length - shown})
-          </button>
-        ) : null}
+              )
+            })}
+          </div>
+        )}
       </div>
 
       <aside ref={cartRef} className="ledger cart-panel" aria-label="Venta en curso">
@@ -286,8 +276,9 @@ function Register() {
           <h2>Venta en curso</h2>
           <span>{count(cart.length, 'línea', 'líneas')}</span>
         </header>
+        <div className="cart-scroll">
         {cart.length === 0 ? (
-          <p className="cart-empty">Elige un producto de la lista para agregarlo, o suma un servicio abajo.</p>
+          <p className="cart-empty">Toca un producto para agregarlo, o suma un servicio abajo.</p>
         ) : (
           <ul className="cart-lines">
             {cart.map((line) => {
@@ -399,6 +390,9 @@ function Register() {
             ) : null}
             <InvoiceChoice value={invoiced} onChange={setInvoiced} />
           </div>
+        </div>
+        </div>
+        <footer className="cart-pay">
           <dl>
             <div>
               <dt>Subtotal</dt>
@@ -425,7 +419,7 @@ function Register() {
           <button type="button" className="btn btn-primary" disabled={cart.length === 0} onClick={charge}>
             Cobrar {money(total)}
           </button>
-        </div>
+        </footer>
       </aside>
 
       {cart.length > 0 ? (

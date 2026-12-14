@@ -37,6 +37,7 @@
   line-height: 1.5;
   color: var(--text-2);
 }
+.admin .pos-page .page-head .lede { display: none; }
 @media (min-width: 721px) {
   .admin .page-head .lede {
     display: -webkit-box;
