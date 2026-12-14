@@ -157,6 +157,13 @@ export function Usuarios() {
         onSubmit={async (event) => {
           event.preventDefault()
           if (busy) return
+          if (!editingId) {
+            const same = state.users.find((item) => plain(item.name.trim()) === plain(form.name.trim()))
+            if (same) {
+              setError(`Ya existe ${same.name} (${same.username}). Usa «Editar» en su tarjeta para cambiarle el rol o los permisos, sin crear otro usuario.`)
+              return
+            }
+          }
           setBusy(true)
           const password = editingId ? '' : temporaryPassword()
           const message = editingId
@@ -372,7 +379,7 @@ const plain = (text: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
 
-function PermissionEditor({
+export function PermissionEditor({
   value,
   locked,
   onChange,

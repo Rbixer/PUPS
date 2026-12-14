@@ -7,7 +7,8 @@ import { isoDate, money, parseAmount } from '../format'
 import { LEGAL_BONUS, PAYROLL_RATES } from '../payroll'
 import { round2 } from '../ops'
 import { useStore } from '../store'
-import type { User } from '../types'
+import type { Permission, Role, User } from '../types'
+import { PermissionEditor } from './Usuarios'
 
 type Draft = {
   name: string
@@ -71,6 +72,7 @@ export function Trabajadores() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<Draft>(emptyDraft)
   const [busy, setBusy] = useState(false)
+  const [access, setAccess] = useState<{ role: Role; permissions: Permission[] }>({ role: 'Trabajador', permissions: defaultsFor('Trabajador') })
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null)
   const workers = state.users
     .filter((item) => item.employeeCode)
@@ -138,6 +140,7 @@ export function Trabajadores() {
                         advance: worker.salaryAdvance != null ? String(worker.salaryAdvance) : '',
                         workerExpense: worker.workerExpense != null ? String(worker.workerExpense) : '',
                       })
+                      setAccess({ role: worker.role, permissions: resolvePermissions(worker) })
                       setError('')
                     }}
                   >
@@ -184,14 +187,15 @@ export function Trabajadores() {
               email: form.email,
               ...pay,
               username: form.username,
-              role: worker.role,
-              permissions: resolvePermissions(worker),
+              role: access.role,
+              permissions: access.permissions,
             })
             setBusy(false)
             setError(message ?? '')
             if (!message) {
               setEditingId(null)
               setForm(emptyDraft())
+              setAccess({ role: 'Trabajador', permissions: defaultsFor('Trabajador') })
             }
             return
           }
@@ -204,8 +208,8 @@ export function Trabajadores() {
             ...pay,
             username: form.username,
             password,
-            role: 'Trabajador',
-            permissions: defaultsFor('Trabajador'),
+            role: access.role,
+            permissions: access.permissions,
             employeeCode: nextCode(state.users),
           })
           setBusy(false)
@@ -213,6 +217,7 @@ export function Trabajadores() {
           if (!message) {
             setIssued({ username: form.username.trim(), password })
             setForm(emptyDraft())
+            setAccess({ role: 'Trabajador', permissions: defaultsFor('Trabajador') })
           }
         }}
       >
@@ -258,8 +263,8 @@ export function Trabajadores() {
                     email: form.email,
                     ...pay,
                     username: form.username,
-                    role: worker.role,
-                    permissions: resolvePermissions(worker),
+                    role: access.role,
+                    permissions: access.permissions,
                     password,
                   })
                   setBusy(false)
@@ -274,6 +279,17 @@ export function Trabajadores() {
           <Field label="Código de empleado">
             <input className="num" value={code} readOnly />
           </Field>
+          <Field label="Rol">
+            <select value={access.role} onChange={(event) => setAccess({ role: event.target.value as Role, permissions: defaultsFor(event.target.value as Role) })}>
+              <option>Trabajador</option>
+              <option>Recepción</option>
+              <option>Administrador</option>
+            </select>
+          </Field>
+          <div className="team-pay">
+            <h3>Permisos</h3>
+            <PermissionEditor value={access.permissions} locked={access.role === 'Administrador'} onChange={(next) => setAccess((current) => ({ ...current, permissions: next }))} />
+          </div>
           <div className="team-pay">
             <h3>Pago mensual</h3>
             <div className="team-fields">
@@ -317,6 +333,7 @@ export function Trabajadores() {
             onClick={() => {
               setEditingId(null)
               setForm(emptyDraft())
+              setAccess({ role: 'Trabajador', permissions: defaultsFor('Trabajador') })
               setError('')
             }}
           >
