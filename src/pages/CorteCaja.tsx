@@ -14,7 +14,6 @@ import {
   closeWindow,
   COINS,
   countTotals,
-  depositRollup,
   depositSuggestion,
   isBankRefill,
   lineAmount,
@@ -66,7 +65,7 @@ function stamp(value: string) {
 }
 
 export function CorteCaja() {
-  const { state, closeCash, currentUser, isAdmin } = useStore()
+  const { state, closeCash, currentUser } = useStore()
   const [date, setDate] = useState(isoDate())
   const [bills, setBills] = useState<Record<string, string>>({})
   const [coins, setCoins] = useState<Record<string, string>>({})
@@ -267,8 +266,6 @@ export function CorteCaja() {
           },
         ]}
       />
-
-      {isAdmin ? <AdminCash state={state} /> : null}
 
       {noAccounts ? <BankAccounts /> : null}
 
@@ -1068,68 +1065,6 @@ function BankAccounts() {
           </button>
         </form>
       ) : null}
-    </div>
-  )
-}
-
-function AdminCash({ state }: { state: Parameters<typeof depositRollup>[0] }) {
-  const today = isoDate()
-  const roll = depositRollup(state, today)
-  const openFrom = [...roll.rows].reverse().find((row) => row.accumulated === 0)?.date
-  const visible = roll.rows.filter((row) => !openFrom || row.date > openFrom).slice(-21)
-  const differences = roll.rows.filter((row) => row.difference !== null && row.difference !== 0)
-  return (
-    <div className="ledger">
-      <header className="module-bar">
-        <h2>Lo que ve administración</h2>
-        <span>{differences.length ? count(differences.length, 'día con diferencia', 'días con diferencia') : 'Sin diferencias'}</span>
-      </header>
-      <p className="section-note">Cada fila es un día. El acumulado junta esos días para el depósito. Si quien cerró contó otra cosa, la diferencia queda marcada.</p>
-      <Metrics
-        items={[
-          { label: 'Vendieron', value: money(roll.sold), detail: 'Cobros de todos los días, sin pedidos' },
-          { label: 'Van a depositar', value: money(Math.max(0, roll.toDeposit)), detail: 'Efectivo que todavía no tiene boleta', tone: 'ok' },
-          { label: 'Acumulado', value: money(roll.toDeposit), detail: 'Suma de cada día, menos lo ya depositado' },
-          {
-            label: 'Diferencias',
-            value: money(round2(differences.reduce((sum, row) => sum + (row.difference ?? 0), 0))),
-            detail: differences.length ? 'El conteo del informe no cuadra con el día' : 'Los informes cuadran con lo cobrado',
-            tone: differences.length ? 'bad' : undefined,
-          },
-        ]}
-      />
-      {visible.length === 0 ? (
-        <p className="empty empty-inset">Todavía no hay días con cobros.</p>
-      ) : (
-        <div className="table-wrap">
-          <table className="biz-table">
-            <thead>
-              <tr>
-                <th>Día</th>
-                <th className="num">Vendieron</th>
-                <th className="num">A depositar</th>
-                <th className="num">Depositado</th>
-                <th className="num">Acumulado</th>
-                <th className="num">Diferencia</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((row) => (
-                <tr key={row.date} className={row.difference !== null && row.difference !== 0 ? 'is-picked' : ''}>
-                  <td>{longDate(row.date)}</td>
-                  <td className="num">{money(row.sold)}</td>
-                  <td className="num">{money(row.toDeposit)}</td>
-                  <td className="num">{money(row.deposited)}</td>
-                  <td className="num">{money(row.accumulated)}</td>
-                  <td className={`num ${row.difference === null || row.difference === 0 ? 'check-ok' : 'check-bad'}`}>
-                    {row.difference === null ? 'Sin cierre' : money(row.difference)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   )
 }

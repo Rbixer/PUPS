@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Metrics } from '../components/ui'
 import { CONTROL_COLUMNS, CONTROL_GOAL, columnValue, controlFilename, controlGroups, controlSheet } from '../control'
-import { count, isoDate, money } from '../format'
+import { count, isoDate, longDate, money } from '../format'
 import { buildJournal, incomeStatement } from '../ledger'
-import { payableBalance, PETTY_REFILL, round2 } from '../ops'
+import { depositRollup, payableBalance, PETTY_REFILL, round2 } from '../ops'
 import { useStore } from '../store'
 
 export function ControlGeneral() {
-  const { state, allows, updateSettings } = useStore()
+  const { state, allows, isAdmin, updateSettings } = useStore()
   const [year, setYear] = useState(() => new Date().getFullYear())
   const entries = useMemo(() => buildJournal(state), [state])
   const result = incomeStatement(entries, `${year}-01-01`, `${year}-12-31`)
@@ -100,6 +100,8 @@ export function ControlGeneral() {
         </div>
       </header>
 
+      {isAdmin ? <CashReport state={state} /> : null}
+
       <Metrics
         items={[
           { label: `Utilidad neta ${year}`, value: money(result.net), tone: result.net >= 0 ? 'ok' : 'bad', detail: `Ingresos ${money(result.totalRevenue)} · margen ${result.margin} %` },
@@ -156,6 +158,67 @@ export function ControlGeneral() {
         </table>
       </div>
     </section>
+  )
+}
+
+function CashReport({ state }: { state: Parameters<typeof depositRollup>[0] }) {
+  const roll = depositRollup(state, isoDate())
+  const openFrom = [...roll.rows].reverse().find((row) => row.accumulated === 0)?.date
+  const visible = roll.rows.filter((row) => !openFrom || row.date > openFrom).slice(-21)
+  const differences = roll.rows.filter((row) => row.difference !== null && row.difference !== 0)
+  return (
+    <div className="ledger">
+      <header className="module-bar">
+        <h2>Caja</h2>
+        <span>{differences.length ? count(differences.length, 'día con diferencia', 'días con diferencia') : 'Sin diferencias'}</span>
+      </header>
+      <p className="section-note">Lo vendido, lo que falta depositar y el acumulado. Si en un cierre contaron otra cosa, la diferencia queda marcada.</p>
+      <Metrics
+        items={[
+          { label: 'Vendieron', value: money(roll.sold), detail: 'Cobros de todos los días, sin pedidos' },
+          { label: 'Van a depositar', value: money(Math.max(0, roll.toDeposit)), detail: 'Efectivo que todavía no tiene boleta', tone: 'ok' },
+          { label: 'Acumulado', value: money(roll.toDeposit), detail: 'Suma de cada día, menos lo ya depositado' },
+          {
+            label: 'Diferencias',
+            value: money(round2(differences.reduce((sum, row) => sum + (row.difference ?? 0), 0))),
+            detail: differences.length ? 'El conteo del cierre no cuadra con el día' : 'Los cierres cuadran con lo cobrado',
+            tone: differences.length ? 'bad' : undefined,
+          },
+        ]}
+      />
+      {visible.length === 0 ? (
+        <p className="empty empty-inset">Todavía no hay días con cobros.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="biz-table">
+            <thead>
+              <tr>
+                <th>Día</th>
+                <th className="num">Vendieron</th>
+                <th className="num">A depositar</th>
+                <th className="num">Depositado</th>
+                <th className="num">Acumulado</th>
+                <th className="num">Diferencia</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((row) => (
+                <tr key={row.date} className={row.difference !== null && row.difference !== 0 ? 'is-picked' : ''}>
+                  <td>{longDate(row.date)}</td>
+                  <td className="num">{money(row.sold)}</td>
+                  <td className="num">{money(row.toDeposit)}</td>
+                  <td className="num">{money(row.deposited)}</td>
+                  <td className="num">{money(row.accumulated)}</td>
+                  <td className={`num ${row.difference === null || row.difference === 0 ? 'check-ok' : 'check-bad'}`}>
+                    {row.difference === null ? 'Sin cierre' : money(row.difference)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   )
 }
 
