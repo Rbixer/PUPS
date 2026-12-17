@@ -85,6 +85,11 @@ export function CorteCaja() {
   const charges = summary.movements.filter((item) => item.type === 'ingreso' && item.method !== 'Pedido').length
   const methods = methodBreakdown(summary.movements)
   const rowOf = (method: string) => methods.find((item) => item.method === method)
+  /** Lo que entró por tarjeta o transferencia. Los gastos pagados por ahí no son cobros y no lo restan. */
+  const collectedOf = (method: string) => {
+    const row = rowOf(method)
+    return row ? round2(row.servicios + row.ventas + row.otros) : 0
+  }
 
   const draft: CashCount = { bills: quantities(bills), coins: quantities(coins) }
   const totals = countTotals(draft)
@@ -257,8 +262,8 @@ export function CorteCaja() {
         items={[
           { label: 'Cobrado este día', value: money(summary.income), detail: `${count(charges, 'cobro', 'cobros')} · ${longDate(summary.date)}`, tone: 'ok' },
           { label: 'Efectivo cobrado', value: money(rowOf('Efectivo')?.neto ?? 0), detail: 'Entradas menos salidas en efectivo' },
-          { label: 'Tarjeta', value: money(rowOf('Tarjeta')?.neto ?? 0), detail: refillOf('Tarjeta') ? `${money(refillOf('Tarjeta'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
-          { label: 'Transferencia', value: money(rowOf('Transferencia')?.neto ?? 0), detail: refillOf('Transferencia') ? `${money(refillOf('Transferencia'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
+          { label: 'Tarjeta', value: money(collectedOf('Tarjeta')), detail: refillOf('Tarjeta') ? `${money(refillOf('Tarjeta'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
+          { label: 'Transferencia', value: money(collectedOf('Transferencia')), detail: refillOf('Transferencia') ? `${money(refillOf('Transferencia'))} del banco a caja chica, aparte` : 'Va al banco, no a la caja' },
           {
             label: 'Efectivo de este día',
             value: money(closed && !again ? closed.expected : summary.expected),
@@ -294,7 +299,7 @@ export function CorteCaja() {
                   <article key={method} className={`pay-card ${tone}`}>
                     <header>
                       <span>{method}</span>
-                      <strong className="num">{money(row?.neto ?? 0)}</strong>
+                      <strong className="num">{money(method === 'Efectivo' ? row?.neto ?? 0 : collectedOf(method))}</strong>
                     </header>
                     <p>
                       <span>Servicios</span>
@@ -312,7 +317,7 @@ export function CorteCaja() {
                     ) : null}
                     {row?.egresos ? (
                       <p>
-                        <span>{method === 'Efectivo' ? '− Gastos en efectivo' : '− Salidas'}</span>
+                        <span>{method === 'Efectivo' ? '− Gastos en efectivo' : 'Gastos pagados (aparte, no resta)'}</span>
                         <b className="num">{money(row.egresos)}</b>
                       </p>
                     ) : null}
@@ -350,7 +355,7 @@ export function CorteCaja() {
                 <span>Cierre de este día</span>
                 <b className="num">{money(summary.expected)}</b>
               </div>
-              <p>Este total es solo del {longDate(date)}. Tarjeta {money(rowOf('Tarjeta')?.neto ?? 0)} y transferencia {money(rowOf('Transferencia')?.neto ?? 0)} no están ahí.</p>
+              <p>Este total es solo del {longDate(date)}. Tarjeta {money(collectedOf('Tarjeta'))} y transferencia {money(collectedOf('Transferencia'))} no están ahí.</p>
             </div>
 
             <h3 className="step-title">
