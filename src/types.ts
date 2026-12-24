@@ -612,6 +612,15 @@ export type SettlementDay = {
 }
 
 /** Cuadre de varios días al mandar el dinero al banco. Una vez guardado no se cambia. */
+/** Lo que ya se había juntado antes de empezar a llevar el cuadre en la plataforma. Entra una sola vez, al primer cuadre. */
+export type SettlementOpening = {
+  id: string
+  /** Primer día que la plataforma cuadra; todo lo anterior va aquí, a mano. */
+  date: string
+  servicios: number
+  ventas: number
+}
+
 export type DepositSettlement = {
   id: string
   number: number
@@ -621,6 +630,8 @@ export type DepositSettlement = {
   /** Efectivo de los días menos lo ya depositado en sus cierres. */
   toDeposit: number
   deposited: number
+  /** Saldo inicial que este cuadre arrastró (solo el primero). */
+  opening?: { servicios: number; ventas: number }
   /** Lo que falta o sobra contra lo que se debía depositar. */
   gap: number
   depositIds: string[]
@@ -750,6 +761,7 @@ export type AppState = {
   deposits?: CashDeposit[]
   /** Cuadres de depósito guardados. */
   settlements?: DepositSettlement[]
+  settlementOpenings?: SettlementOpening[]
   /** Gastos que se repiten cada día. */
   dailyExpenses?: DailyExpense[]
   attendance?: Attendance[]

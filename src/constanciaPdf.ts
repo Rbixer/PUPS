@@ -560,6 +560,12 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   box(MARGIN, top - 22, CONTENT_W, 22, NAVY)
   heads.forEach((label, index) => text(draw, label, columns[index], top - 15, 7.5, true, 'FFFFFF'))
   top -= 22
+  if (item.opening) {
+    box(MARGIN, top - 19, CONTENT_W, 19, 'FFF7E0')
+    text(draw, fitLine(`Saldo inicial · servicios ${money(item.opening.servicios)} + ventas ${money(item.opening.ventas)}`, 8.5, 330), columns[0], top - 13, 8.5, true, INK)
+    right(money(item.opening.servicios + item.opening.ventas), PAGE_W - MARGIN - 10, top - 13, 8.5, true, INK)
+    top -= 19
+  }
   const days = item.days.slice(0, 22)
   days.forEach((day, index) => {
     if (index % 2 === 0) box(MARGIN, top - 19, CONTENT_W, 19, 'F7F9FC')

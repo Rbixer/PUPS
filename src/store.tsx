@@ -148,6 +148,7 @@ function anonymous(data?: PublicData | null): AppState {
     cashCloses: [],
     deposits: [],
     settlements: [],
+    settlementOpenings: [],
     dailyExpenses: [],
     attendance: [],
     products: data?.products ?? seed.products,
@@ -157,7 +158,7 @@ function anonymous(data?: PublicData | null): AppState {
   }
 }
 
-const MERGED = ['appointments', 'movements', 'leads', 'conversations', 'sales', 'stockMoves', 'suppliers', 'purchases', 'payables', 'fixedCosts', 'payrolls', 'tasks', 'cashCloses', 'deposits', 'settlements', 'dailyExpenses', 'attendance', 'products', 'expenseAuths'] as const
+const MERGED = ['appointments', 'movements', 'leads', 'conversations', 'sales', 'stockMoves', 'suppliers', 'purchases', 'payables', 'fixedCosts', 'payrolls', 'tasks', 'cashCloses', 'deposits', 'settlements', 'settlementOpenings', 'dailyExpenses', 'attendance', 'products', 'expenseAuths'] as const
 
 type Merged = (typeof MERGED)[number]
 

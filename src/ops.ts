@@ -2334,6 +2334,7 @@ const stampSettlement = (item: DepositSettlement) =>
     from: item.from,
     to: item.to,
     days: item.days.map((day) => [day.date, round2(day.cash), round2(day.card), round2(day.transfer), round2(day.expenses), round2(day.deposited), day.difference === null ? null : round2(day.difference)]),
+    opening: item.opening ? [round2(item.opening.servicios), round2(item.opening.ventas)] : null,
     toDeposit: round2(item.toDeposit),
     deposited: round2(item.deposited),
     gap: round2(item.gap),
@@ -2348,14 +2349,18 @@ export type PendingSettlement = {
   days: SettlementDay[]
   /** Días con cobros o gastos que todavía no tienen corte. */
   open: string[]
+  /** Saldo inicial que entra en este cuadre (solo mientras no haya ninguno guardado). */
+  opening: { servicios: number; ventas: number } | null
   /** Efectivo de esos días menos lo que ya salió en los cierres. */
   toDeposit: number
 }
 
 /** Primer día que el siguiente cuadre cubre: el que sigue al último cuadre, o al último depósito si todavía no hay ninguno. */
-export function settlementStart(state: Pick<AppState, 'movements' | 'deposits' | 'settlements'>, today = isoDate()) {
+export function settlementStart(state: Pick<AppState, 'movements' | 'deposits' | 'settlements' | 'settlementOpenings'>, today = isoDate()) {
   const last = [...(state.settlements ?? [])].sort((a, b) => b.to.localeCompare(a.to))[0]
   if (last) return addDays(last.to, 1)
+  const opening = (state.settlementOpenings ?? [])[0]
+  if (opening) return opening.date
   const deposit = [...(state.deposits ?? [])].sort((a, b) => b.date.localeCompare(a.date))[0]
   if (deposit) return addDays(deposit.date, 1)
   return state.movements.reduce((min, item) => (item.date < min ? item.date : min), today)
@@ -2389,7 +2394,10 @@ export function pendingSettlement(state: AppState, to = isoDate()): PendingSettl
   const open = [...new Set(state.movements.filter((item) => from <= item.date && item.date <= to).map((item) => item.date))]
     .filter((date) => !(state.cashCloses ?? []).some((item) => (item.from ?? item.date) <= date && date <= item.date))
     .sort()
-  return { from, to, days, open, toDeposit: round2(days.reduce((sum, day) => sum + day.cash - day.deposited, 0)) }
+  const base = (state.settlementOpenings ?? [])[0]
+  const opening = base && (state.settlements ?? []).length === 0 ? { servicios: round2(base.servicios), ventas: round2(base.ventas) } : null
+  const carry = opening ? opening.servicios + opening.ventas : 0
+  return { from, to, days, open, opening, toDeposit: round2(carry + days.reduce((sum, day) => sum + day.cash - day.deposited, 0)) }
 }
 
 export type SettlementSlip = { accountId: string; reference: string; amount: number; photo?: string }
@@ -2399,7 +2407,7 @@ export function createSettlement(state: AppState, input: { to: string; slips: Se
   if (!input.userId) return fail('Vuelve a entrar al panel.')
   if (!input.to || input.to > isoDate()) return fail('Elige hasta qué día cuadras.')
   const pending = pendingSettlement(state, input.to)
-  if (pending.days.length === 0) return fail('No hay días pendientes de cuadrar hasta esa fecha.')
+  if (pending.days.length === 0 && !pending.opening) return fail('No hay días pendientes de cuadrar hasta esa fecha.')
   if (pending.open.length) return fail(`Cierra primero el corte del ${pending.open[0]}. Un cuadre solo junta días ya cerrados.`)
   const slips = input.slips.map((item) => ({ ...item, amount: round2(item.amount), reference: item.reference.trim() })).filter((item) => item.amount > 0)
   const deposited = round2(slips.reduce((sum, item) => sum + item.amount, 0))
@@ -2439,6 +2447,7 @@ export function createSettlement(state: AppState, input: { to: string; slips: Se
     from: pending.from,
     to: pending.to,
     days: pending.days,
+    ...(pending.opening ? { opening: pending.opening } : {}),
     toDeposit: pending.toDeposit,
     deposited,
     gap,
@@ -2468,7 +2477,7 @@ function settlementProblem(user: Pick<User, 'id'>, after: AppState, item: Deposi
   if (basis.open.length) return 'Un cuadre solo junta días con corte cerrado.'
   if (item.from !== basis.from) return 'El cuadre no empieza donde terminó el anterior.'
   if (round2(item.toDeposit) !== basis.toDeposit) return 'El total a depositar no coincide con los cobros de esos días.'
-  const wanted = stampSettlement({ ...item, days: basis.days, toDeposit: basis.toDeposit })
+  const wanted = stampSettlement({ ...item, days: basis.days, toDeposit: basis.toDeposit, ...(basis.opening ? { opening: basis.opening } : { opening: undefined }) })
   if (stampSettlement(item) !== wanted) return 'El detalle por día del cuadre no coincide con la caja.'
   const linked = (after.deposits ?? []).filter((entry) => entry.settlementId === item.id)
   if (linked.length === 0 || linked.length !== item.depositIds.length || linked.some((entry) => !item.depositIds.includes(entry.id))) return 'Las boletas del cuadre no coinciden.'

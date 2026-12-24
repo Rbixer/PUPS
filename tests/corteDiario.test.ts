@@ -275,3 +275,18 @@ describe('PDF del corte diario y del cuadre', () => {
     expect(file).toContain(hex('Boleta B-9'))
   })
 })
+
+describe('saldo inicial del cuadre', () => {
+  it('arranca en la fecha indicada, ignora lo anterior y suma el saldo una sola vez', () => {
+    const old: Movement = { id: 'o', type: 'ingreso', date: '2026-12-20', concept: 'Cobro', amount: 900, method: 'Efectivo', notes: '', document: '', folio: 1 }
+    const state: AppState = { ...createSeed(), movements: [old], cashCloses: [], deposits: [], settlements: [], settlementOpenings: [{ id: 'op', date: '2026-12-23', servicios: 1735, ventas: 245 }] }
+    const pending = ops.pendingSettlement(state, '2026-12-24')
+    expect(pending.from).toBe('2026-12-23')
+    expect(pending.days).toHaveLength(0)
+    expect(pending.opening).toEqual({ servicios: 1735, ventas: 245 })
+    expect(pending.toDeposit).toBe(1980)
+    const later = { ...state, settlements: [{ id: 's', number: 1, from: '2026-12-23', to: '2026-12-23', days: [], toDeposit: 1980, deposited: 1980, gap: 0, depositIds: [], note: '', by: 'u', at: '' }] }
+    expect(ops.pendingSettlement(later, '2026-12-24').toDeposit).toBe(0)
+    expect(ops.pendingSettlement(later, '2026-12-24').from).toBe('2026-12-24')
+  })
+})

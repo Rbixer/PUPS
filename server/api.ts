@@ -83,6 +83,7 @@ const GUARDED: [keyof AppState, Permission[]][] = [
   ['cashCloses', ['corte']],
   ['deposits', ['corte', 'corte_depositos']],
   ['settlements', ['corte', 'corte_depositos']],
+  ['settlementOpenings', ['respaldo']],
   ['tasks', ['tareas']],
   ['conversations', ['whatsapp', 'whatsapp_enviar']],
   ['controlRows', ['control_editar']],
@@ -472,7 +473,7 @@ export function createApi(dataDir = path.resolve('data')) {
       if (cached && cached.mtime === mtime) return cached.state
       const parsed = readJson<AppState>(stateFile)
       if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.appointments)) {
-        const clean = migrate(parsed)
+        const clean = migrate(parsed.settlementOpenings ? parsed : { ...parsed, settlementOpenings: [{ id: 'opening-1', date: '2026-12-23', servicios: 1735, ventas: 245 }] })
         const { state: withMedia, changed } = extractMedia(clean)
         if (clean !== parsed || changed) return writeState({ ...withMedia, revision: (parsed.revision ?? 0) + 1 })
         cached = { state: parsed, mtime }

@@ -469,7 +469,7 @@ export function CuadreDeposito() {
             ) : null}
           </p>
         ) : null}
-        {pending.days.length ? (
+        {pending.days.length || pending.opening ? (
           <div className="table-wrap">
             <table className="biz-table">
               <thead>
@@ -484,6 +484,15 @@ export function CuadreDeposito() {
                 </tr>
               </thead>
               <tbody>
+                {pending.opening ? (
+                  <tr>
+                    <td>Saldo inicial · antes del {longDate(pending.from)}</td>
+                    <td className="num">{money(pending.opening.servicios + pending.opening.ventas)}</td>
+                    <td colSpan={5} className="muted">
+                      Servicios {money(pending.opening.servicios)} · Ventas {money(pending.opening.ventas)}
+                    </td>
+                  </tr>
+                ) : null}
                 {pending.days.map((day) => (
                   <tr key={day.date}>
                     <td>{longDate(day.date)}</td>
@@ -510,7 +519,7 @@ export function CuadreDeposito() {
         )}
       </div>
 
-      {pending.days.length && canSave ? (
+      {(pending.days.length || pending.opening) && canSave ? (
         <form className="ledger" onSubmit={save}>
           <header className="module-bar">
             <h2>Depositar y guardar el cuadre</h2>
