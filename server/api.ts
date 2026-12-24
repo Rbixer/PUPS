@@ -443,7 +443,17 @@ export function createApi(dataDir = path.resolve('data')) {
   }
 
   /** Pasa las claves del archivo de datos al archivo de acceso. Ninguna clave sale del servidor. */
-  function migrate(state: AppState) {
+  function migrate(input: AppState) {
+    // Gastos fijos diarios de origen: solo una vez, cuando la lista nunca existió.
+    const state: AppState = input.dailyExpenses
+      ? input
+      : {
+          ...input,
+          dailyExpenses: [
+            { id: 'daily-panel', name: 'Panel', category: 'Otros gastos', amount: 100, method: 'Efectivo', active: true },
+            { id: 'daily-pasivos', name: 'Pasivos laborales', category: 'Prestaciones laborales', amount: 100, method: 'Efectivo', active: true },
+          ],
+        }
     const pending = state.users.filter((user) => typeof user.password === 'string' && user.password)
     if (pending.length === 0) return state
     const auth = loadAuth()
