@@ -556,7 +556,7 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   top -= 82
 
   const columns = [MARGIN + 6, MARGIN + 128, MARGIN + 214, MARGIN + 300, MARGIN + 386, MARGIN + 466]
-  const heads = ['DÍA', 'EFECT. NETO', 'TARJETA', 'TRANSFER.', 'GASTOS EF.', 'DIF. CONTEO']
+  const heads = ['DÍA', 'EFECT. NETO', 'TARJETA', 'TRANSFER.', 'SALIDAS EF.', 'DIF. CONTEO']
   box(MARGIN, top - 22, CONTENT_W, 22, NAVY)
   heads.forEach((label, index) => text(draw, label, columns[index], top - 15, 7.5, true, 'FFFFFF'))
   top -= 22

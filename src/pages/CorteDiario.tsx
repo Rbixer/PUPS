@@ -478,7 +478,7 @@ export function CuadreDeposito() {
                   <th className="num">Efectivo (− gastos)</th>
                   <th className="num">Tarjeta</th>
                   <th className="num">Transferencia</th>
-                  <th className="num">Gastos en efectivo</th>
+                  <th className="num" title="Gastos y devoluciones pagados en efectivo">Salidas de efectivo</th>
                   <th className="num">Dif. del conteo</th>
                   <th>Corte</th>
                 </tr>
