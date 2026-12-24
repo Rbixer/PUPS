@@ -475,10 +475,11 @@ export function CuadreDeposito() {
               <thead>
                 <tr>
                   <th>Día</th>
-                  <th className="num">Efectivo (− gastos)</th>
+                  <th className="num">Efectivo cobrado</th>
+                  <th className="num" title="Gastos y devoluciones pagados en efectivo">Salidas de efectivo</th>
+                  <th className="num">Efectivo neto</th>
                   <th className="num">Tarjeta</th>
                   <th className="num">Transferencia</th>
-                  <th className="num" title="Gastos y devoluciones pagados en efectivo">Salidas de efectivo</th>
                   <th className="num">Dif. del conteo</th>
                   <th>Corte</th>
                 </tr>
@@ -487,19 +488,21 @@ export function CuadreDeposito() {
                 {pending.opening ? (
                   <tr>
                     <td>Saldo inicial · antes del {longDate(pending.from)}</td>
-                    <td className="num">{money(pending.opening.servicios + pending.opening.ventas)}</td>
-                    <td colSpan={5} className="muted">
+                    <td colSpan={2} className="muted">
                       Servicios {money(pending.opening.servicios)} · Ventas {money(pending.opening.ventas)}
                     </td>
+                    <td className="num">{money(pending.opening.servicios + pending.opening.ventas)}</td>
+                    <td colSpan={4} />
                   </tr>
                 ) : null}
                 {pending.days.map((day) => (
                   <tr key={day.date}>
                     <td>{longDate(day.date)}</td>
+                    <td className="num">{money(day.cash + day.expenses)}</td>
+                    <td className="num">{day.expenses ? `− ${money(day.expenses)}` : money(0)}</td>
                     <td className="num">{money(day.cash - day.deposited)}</td>
                     <td className="num">{money(day.card)}</td>
                     <td className="num">{money(day.transfer)}</td>
-                    <td className="num">{money(day.expenses)}</td>
                     <td className="num">{day.difference === null ? '—' : day.difference === 0 ? 'Exacto' : money(day.difference)}</td>
                     <td>{pending.open.includes(day.date) ? <Tag tone="warn">Sin cerrar</Tag> : <Tag tone="ok">Cerrado</Tag>}</td>
                   </tr>
@@ -508,8 +511,9 @@ export function CuadreDeposito() {
               <tfoot>
                 <tr>
                   <th>Total a depositar</th>
+                  <th colSpan={2} />
                   <th className="num">{money(pending.toDeposit)}</th>
-                  <th colSpan={5} />
+                  <th colSpan={4} />
                 </tr>
               </tfoot>
             </table>

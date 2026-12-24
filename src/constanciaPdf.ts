@@ -555,8 +555,8 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   })
   top -= 82
 
-  const columns = [MARGIN + 6, MARGIN + 128, MARGIN + 214, MARGIN + 300, MARGIN + 386, MARGIN + 466]
-  const heads = ['DÍA', 'EFECT. NETO', 'TARJETA', 'TRANSFER.', 'SALIDAS EF.', 'DIF. CONTEO']
+  const columns = [MARGIN + 6, MARGIN + 100, MARGIN + 170, MARGIN + 240, MARGIN + 312, MARGIN + 384, MARGIN + 458]
+  const heads = ['DÍA', 'COBRADO EF.', 'SALIDAS EF.', 'EFECT. NETO', 'TARJETA', 'TRANSFER.', 'DIF. CONTEO']
   box(MARGIN, top - 22, CONTENT_W, 22, NAVY)
   heads.forEach((label, index) => text(draw, label, columns[index], top - 15, 7.5, true, 'FFFFFF'))
   top -= 22
@@ -570,8 +570,8 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   days.forEach((day, index) => {
     if (index % 2 === 0) box(MARGIN, top - 19, CONTENT_W, 19, 'F7F9FC')
     const diff = day.difference
-    const cells = [longDate(day.date), money(day.cash), money(day.card), money(day.transfer), money(day.expenses), diff === null ? 'sin corte' : diff === 0 ? 'exacto' : money(diff)]
-    cells.forEach((value, col) => text(draw, fitLine(value, 8.5, col === 0 ? 118 : 80), columns[col], top - 13, 8.5, false, col === 5 && diff !== null && diff !== 0 ? 'B3261E' : INK))
+    const cells = [longDate(day.date), money(day.cash + day.expenses), money(day.expenses ? -day.expenses : 0), money(day.cash), money(day.card), money(day.transfer), diff === null ? 'sin corte' : diff === 0 ? 'exacto' : money(diff)]
+    cells.forEach((value, col) => text(draw, fitLine(value, 8.5, col === 0 ? 90 : 68), columns[col], top - 13, 8.5, false, col === 6 && diff !== null && diff !== 0 ? 'B3261E' : INK))
     top -= 19
   })
   if (item.days.length > days.length) {
