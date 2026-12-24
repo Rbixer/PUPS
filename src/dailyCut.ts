@@ -45,6 +45,30 @@ export function specialOf(item: Movement, state: Pick<AppState, 'appointments'> 
   return null
 }
 
+/** Domicilios y hospedaje de un día: monto y cantidad, ya sin devoluciones. */
+export function specialAmounts(state: DailyCutSource, date: string) {
+  const out = { domicilios: { amount: 0, qty: 0 }, hospedaje: { amount: 0, qty: 0 } }
+  const summary = cashSummary(state.movements, date, 0, { from: date })
+  const byId = new Map(state.movements.map((item) => [item.id, item]))
+  const bump = (item: Movement, amount: number, qty: number) => {
+    const special = specialOf(item, state)
+    const bucket = special === 'domicilio' ? out.domicilios : special === 'hospedaje' ? out.hospedaje : null
+    if (!bucket) return
+    bucket.amount = round2(bucket.amount + amount)
+    bucket.qty += qty
+  }
+  for (const item of summary.movements) {
+    if (canonicalMethod(item.method) === 'Pedido') continue
+    if (item.type === 'ingreso') {
+      bump(item, item.amount, 1)
+      continue
+    }
+    const original = item.reverses ? byId.get(item.reverses) : undefined
+    if (original && original.type === 'ingreso') bump(original, -item.amount, original.date === date ? -1 : 0)
+  }
+  return out
+}
+
 const isRefund = (item: Movement) => item.type === 'egreso' && Boolean(item.reverses)
 
 export function dailyCutFigures(state: DailyCutSource, date: string): DailyCut {

@@ -607,6 +607,11 @@ export type SettlementDay = {
   /** Servicios y ventas cobrados ese día (todos los métodos, ya sin devoluciones), para el acumulado administrativo. */
   servicios?: number
   ventas?: number
+  /** De esos cobros, lo que fue domicilio u hospedaje (monto y cantidad). */
+  domicilios?: number
+  domiciliosQty?: number
+  hospedaje?: number
+  hospedajeQty?: number
   expenses: number
   /** Ya depositado en los cierres de ese día. */
   deposited: number

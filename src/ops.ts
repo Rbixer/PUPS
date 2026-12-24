@@ -2,6 +2,7 @@ import { EXPENSE_METHODS } from './catalog'
 import { isGroomingCharge } from './grooming'
 import { addDays, isoDate, money, newId, normalizePhone } from './format'
 import { appointmentDue } from './visit'
+import { specialAmounts } from './dailyCut'
 import { fold, matchProduct, type InventoryImportRow } from './inventoryImport'
 import { applyShopOrder, categoryNames, normalizeCategory, shelfOf, type ShopLine } from './shop'
 import type {
@@ -2337,7 +2338,7 @@ const stampSettlement = (item: DepositSettlement) =>
     number: item.number,
     from: item.from,
     to: item.to,
-    days: item.days.map((day) => [day.date, round2(day.cash), round2(day.card), round2(day.transfer), round2(day.servicios ?? 0), round2(day.ventas ?? 0), round2(day.expenses), round2(day.deposited), day.difference === null ? null : round2(day.difference)]),
+    days: item.days.map((day) => [day.date, round2(day.cash), round2(day.card), round2(day.transfer), round2(day.servicios ?? 0), round2(day.ventas ?? 0), round2(day.domicilios ?? 0), day.domiciliosQty ?? 0, round2(day.hospedaje ?? 0), day.hospedajeQty ?? 0, round2(day.expenses), round2(day.deposited), day.difference === null ? null : round2(day.difference)]),
     opening: item.opening ? [round2(item.opening.servicios), round2(item.opening.ventas)] : null,
     toDeposit: round2(item.toDeposit),
     deposited: round2(item.deposited),
@@ -2385,6 +2386,7 @@ export function pendingSettlement(state: AppState, to = isoDate()): PendingSettl
       return row ? round2(row.servicios + row.ventas + row.otros) : 0
     }
     const closes = (state.cashCloses ?? []).filter((item) => item.date === date)
+    const special = specialAmounts(state, date)
     return {
       date,
       cash: round2(summary.cashIn - summary.cashOut),
@@ -2392,6 +2394,10 @@ export function pendingSettlement(state: AppState, to = isoDate()): PendingSettl
       transfer: collected('Transferencia'),
       servicios: round2(rows.reduce((sum, row) => sum + row.servicios, 0)),
       ventas: round2(rows.reduce((sum, row) => sum + row.ventas, 0)),
+      domicilios: special.domicilios.amount,
+      domiciliosQty: special.domicilios.qty,
+      hospedaje: special.hospedaje.amount,
+      hospedajeQty: special.hospedaje.qty,
       expenses: round2(summary.cashOut),
       deposited: summary.deposited,
       difference: closes.length ? round2(closes.reduce((sum, item) => sum + item.difference, 0)) : null,
@@ -2404,6 +2410,54 @@ export function pendingSettlement(state: AppState, to = isoDate()): PendingSettl
   const opening = base && (state.settlements ?? []).length === 0 ? { servicios: round2(base.servicios), ventas: round2(base.ventas) } : null
   const carry = opening ? opening.servicios + opening.ventas : 0
   return { from, to, days, open, opening, toDeposit: round2(carry + days.reduce((sum, day) => sum + day.cash - day.deposited, 0)) }
+}
+
+export type PeriodRow = {
+  /** Primer día del periodo: el día mismo, el lunes de la semana o el 1 del mes. */
+  start: string
+  days: number
+  servicios: number
+  ventas: number
+  domicilios: number
+  domiciliosQty: number
+  hospedaje: number
+  hospedajeQty: number
+  /** Lo acumulado hasta el final de este periodo, con el saldo inicial. */
+  accServicios: number
+  accVentas: number
+}
+
+/** Junta los días de un cuadre por día, semana (lunes a domingo) o mes, con el acumulado corrido. */
+export function periodTotals(days: SettlementDay[], opening: { servicios: number; ventas: number } | null, kind: 'day' | 'week' | 'month'): PeriodRow[] {
+  const startOf = (date: string) => {
+    if (kind === 'day') return date
+    if (kind === 'month') return `${date.slice(0, 7)}-01`
+    const weekday = new Date(`${date}T12:00:00`).getDay()
+    return addDays(date, -((weekday + 6) % 7))
+  }
+  const rows: PeriodRow[] = []
+  let accServicios = opening?.servicios ?? 0
+  let accVentas = opening?.ventas ?? 0
+  for (const day of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+    const start = startOf(day.date)
+    let row = rows[rows.length - 1]
+    if (!row || row.start !== start) {
+      row = { start, days: 0, servicios: 0, ventas: 0, domicilios: 0, domiciliosQty: 0, hospedaje: 0, hospedajeQty: 0, accServicios: 0, accVentas: 0 }
+      rows.push(row)
+    }
+    row.days += 1
+    row.servicios = round2(row.servicios + (day.servicios ?? 0))
+    row.ventas = round2(row.ventas + (day.ventas ?? 0))
+    row.domicilios = round2(row.domicilios + (day.domicilios ?? 0))
+    row.domiciliosQty += day.domiciliosQty ?? 0
+    row.hospedaje = round2(row.hospedaje + (day.hospedaje ?? 0))
+    row.hospedajeQty += day.hospedajeQty ?? 0
+    accServicios = round2(accServicios + (day.servicios ?? 0))
+    accVentas = round2(accVentas + (day.ventas ?? 0))
+    row.accServicios = accServicios
+    row.accVentas = accVentas
+  }
+  return rows
 }
 
 export type SettlementSlip = { accountId: string; reference: string; amount: number; photo?: string }

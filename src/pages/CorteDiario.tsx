@@ -6,7 +6,7 @@ import { dailyCutPdf, loadJpeg, saveConstanciaPdf, settlementPdf } from '../cons
 import { addDays, isoDate, longDate, money } from '../format'
 import { shrinkImage } from '../image'
 import { twoDepositAccounts } from '../closePdf'
-import { EXPENSE_CATEGORIES, pendingSettlement, round2 } from '../ops'
+import { EXPENSE_CATEGORIES, pendingSettlement, periodTotals, round2, type PendingSettlement } from '../ops'
 import { useStore } from '../store'
 import type { DepositSettlement } from '../types'
 
@@ -357,6 +357,73 @@ function DailyExpensesPanel() {
 type SlipForm = { accountId: string; reference: string; amount: string; photo: string }
 
 /** Cuadre de depósito: junta varios días cerrados, se deposita una sola vez y el cuadre queda guardado. */
+export /** Acumulado administrativo de servicios y ventas, por día, semana o mes. */
+function AccumulatedView({ pending }: { pending: PendingSettlement }) {
+  const [kind, setKind] = useState<'day' | 'week' | 'month'>('day')
+  const rows = periodTotals(pending.days, pending.opening, kind)
+  const label = (start: string) => {
+    if (kind === 'day') return longDate(start)
+    if (kind === 'week') return `Semana del ${longDate(start)}`
+    const name = new Date(`${start}T12:00:00`).toLocaleDateString('es-GT', { month: 'long', year: 'numeric' })
+    return name.charAt(0).toUpperCase() + name.slice(1)
+  }
+  const part = (amount: number, qty: number) => (qty || amount ? `${money(amount)} · ${qty}` : '—')
+  return (
+    <div className="accumulated">
+      <header className="module-bar">
+        <h3>Acumulado de servicios y ventas</h3>
+        <div className="row-actions">
+          {(['day', 'week', 'month'] as const).map((item) => (
+            <button key={item} type="button" className={`btn btn-sm ${kind === item ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind(item)}>
+              {item === 'day' ? 'Por día' : item === 'week' ? 'Por semana' : 'Por mes'}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className="table-wrap">
+        <table className="biz-table">
+          <thead>
+            <tr>
+              <th>Periodo</th>
+              <th className="num">Servicios</th>
+              <th className="num">Ventas</th>
+              <th className="num">Domicilios · cant.</th>
+              <th className="num">Hospedaje · cant.</th>
+              <th className="num">Acum. servicios</th>
+              <th className="num">Acum. ventas</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pending.opening ? (
+              <tr>
+                <td>Saldo inicial</td>
+                <td className="num">{money(pending.opening.servicios)}</td>
+                <td className="num">{money(pending.opening.ventas)}</td>
+                <td className="num">—</td>
+                <td className="num">—</td>
+                <td className="num">{money(pending.opening.servicios)}</td>
+                <td className="num">{money(pending.opening.ventas)}</td>
+              </tr>
+            ) : null}
+            {rows.map((row) => (
+              <tr key={row.start}>
+                <td>{label(row.start)}</td>
+                <td className="num">{money(row.servicios)}</td>
+                <td className="num">{money(row.ventas)}</td>
+                <td className="num">{part(row.domicilios, row.domiciliosQty)}</td>
+                <td className="num">{part(row.hospedaje, row.hospedajeQty)}</td>
+                <td className="num">{money(row.accServicios)}</td>
+                <td className="num">{money(row.accVentas)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="section-note">Domicilios y hospedaje ya están dentro de servicios y ventas; aquí solo se separan para verlos aparte.</p>
+    </div>
+  )
+}
+
 export function CuadreDeposito() {
   const { state, allows, createSettlement } = useStore()
   const today = isoDate()
@@ -540,6 +607,7 @@ export function CuadreDeposito() {
         ) : (
           <p className="empty-note">No hay días pendientes de cuadrar. Todo lo cobrado hasta el {longDate(addDays(pending.from, -1))} ya está en un cuadre o depósito.</p>
         )}
+        {pending.days.length || pending.opening ? <AccumulatedView pending={pending} /> : null}
       </div>
 
       {(pending.days.length || pending.opening) && canSave ? (

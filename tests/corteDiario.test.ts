@@ -302,3 +302,28 @@ describe('nada anterior al saldo inicial cuenta', () => {
     expect(openCashDays(state, '2026-12-24')).toEqual(['2026-12-23'])
   })
 })
+
+describe('acumulado por periodo', () => {
+  it('junta por semana y mes con el acumulado corrido y separa domicilios y hospedaje', () => {
+    const day = (date: string, servicios: number, ventas: number, extra = {}) => ({ date, cash: 0, card: 0, transfer: 0, expenses: 0, deposited: 0, difference: 0, servicios, ventas, ...extra })
+    const days = [day('2026-12-28', 100, 50, { domicilios: 40, domiciliosQty: 1 }), day('2026-12-30', 200, 0, { hospedaje: 150, hospedajeQty: 2 }), day('2027-01-02', 10, 5)]
+    const week = ops.periodTotals(days, { servicios: 1000, ventas: 100 }, 'week')
+    expect(week).toHaveLength(1)
+    expect(week[0].start).toBe('2026-12-28')
+    expect(week[0].servicios).toBe(310)
+    expect(week[0].domiciliosQty).toBe(1)
+    expect(week[0].hospedaje).toBe(150)
+    const month = ops.periodTotals(days, { servicios: 1000, ventas: 100 }, 'month')
+    expect(month.map((row) => row.start)).toEqual(['2026-12-01', '2027-01-01'])
+    expect(month[0].accServicios).toBe(1300)
+    expect(month[1].accVentas).toBe(155)
+  })
+
+  it('el cuadre de un día trae domicilios y hospedaje del cobro marcado', () => {
+    const mk = (id: string, amount: number, special?: 'domicilio' | 'hospedaje'): Movement => ({ id, type: 'ingreso', date: '2026-12-23', concept: 'Servicio', amount, method: 'Efectivo', notes: '', document: '', folio: Number(id.length), ...(special ? { special } : {}) })
+    const state: AppState = { ...createSeed(), appointments: [], sales: [], cashCloses: [], deposits: [], settlements: [], movements: [mk('a', 100), mk('bb', 60, 'domicilio'), mk('ccc', 200, 'hospedaje')], settlementOpenings: [{ id: 'op', date: '2026-12-23', servicios: 0, ventas: 0 }] }
+    const [first] = ops.pendingSettlement(state, '2026-12-24').days
+    expect(first.servicios).toBe(360)
+    expect([first.domicilios, first.domiciliosQty, first.hospedaje, first.hospedajeQty]).toEqual([60, 1, 200, 1])
+  })
+})

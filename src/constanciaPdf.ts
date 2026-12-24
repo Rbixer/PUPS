@@ -2,6 +2,7 @@ import type { CloseFormDay, ExpenseRow, FormRow } from './closePdf'
 import type { DailyCut } from './dailyCut'
 import type { DepositSettlement } from './types'
 import { longDate, money } from './format'
+import { periodTotals } from './ops'
 import { installedApp } from './standalone'
 
 const PAGE_W = 612
@@ -584,27 +585,34 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   right(money(item.toDeposit), PAGE_W - MARGIN - 10, top - 15, 10, true, INK)
   top -= 34
 
-  // Acumulado administrativo de servicios y ventas (con el saldo inicial, si lo hay).
+  // Acumulado administrativo de servicios y ventas (con el saldo inicial), por día, semana y mes.
   {
-    const cols = [MARGIN + 6, MARGIN + 130, MARGIN + 220, MARGIN + 320, MARGIN + 420]
-    box(MARGIN, top - 20, CONTENT_W, 20, NAVY)
-    ;['ACUMULADO', 'SERVICIOS', 'VENTAS', 'ACUM. SERVICIOS', 'ACUM. VENTAS'].forEach((label, index) => text(draw, label, cols[index], top - 14, 7.5, true, 'FFFFFF'))
-    top -= 20
-    let accServ = item.opening?.servicios ?? 0
-    let accVent = item.opening?.ventas ?? 0
-    const rows: string[][] = []
-    if (item.opening) rows.push(['Saldo inicial', money(item.opening.servicios), money(item.opening.ventas), money(accServ), money(accVent)])
-    for (const day of item.days.slice(0, 14)) {
-      accServ += day.servicios ?? 0
-      accVent += day.ventas ?? 0
-      rows.push([longDate(day.date), money(day.servicios ?? 0), money(day.ventas ?? 0), money(accServ), money(accVent)])
+    const cols = [MARGIN + 6, MARGIN + 104, MARGIN + 164, MARGIN + 224, MARGIN + 296, MARGIN + 368, MARGIN + 448]
+    const part = (amount: number, qty: number) => (qty || amount ? `${money(amount)} · ${qty}` : '-')
+    const table = (title: string, kind: 'day' | 'week' | 'month') => {
+      const periods = periodTotals(item.days, item.opening ?? null, kind).slice(0, 12)
+      box(MARGIN, top - 20, CONTENT_W, 20, NAVY)
+      ;[title, 'SERVICIOS', 'VENTAS', 'DOMICILIOS', 'HOSPEDAJE', 'ACUM. SERV.', 'ACUM. VENTAS'].forEach((label, index) => text(draw, label, cols[index], top - 14, 7.5, true, 'FFFFFF'))
+      top -= 20
+      const rows: string[][] = []
+      if (item.opening && kind === 'day') rows.push(['Saldo inicial', money(item.opening.servicios), money(item.opening.ventas), '-', '-', money(item.opening.servicios), money(item.opening.ventas)])
+      for (const row of periods) {
+        const name =
+          kind === 'day' ? longDate(row.start) : kind === 'week' ? `Sem. ${longDate(row.start)}` : new Date(`${row.start}T12:00:00`).toLocaleDateString('es-GT', { month: 'long', year: 'numeric' })
+        rows.push([name, money(row.servicios), money(row.ventas), part(row.domicilios, row.domiciliosQty), part(row.hospedaje, row.hospedajeQty), money(row.accServicios), money(row.accVentas)])
+      }
+      rows.forEach((cells, index) => {
+        if (index % 2 === 0) box(MARGIN, top - 17, CONTENT_W, 17, 'F7F9FC')
+        cells.forEach((value, col) => text(draw, fitLine(value, 8, col === 0 ? 92 : 68), cols[col], top - 12, 8, col >= 5, INK))
+        top -= 17
+      })
+      top -= 12
     }
-    rows.forEach((cells, index) => {
-      if (index % 2 === 0) box(MARGIN, top - 18, CONTENT_W, 18, 'F7F9FC')
-      cells.forEach((value, col) => text(draw, fitLine(value, 8.5, 100), cols[col], top - 12, 8.5, col >= 3, INK))
-      top -= 18
-    })
-    top -= 16
+    table('DÍA', 'day')
+    if (item.days.length > 1) {
+      table('SEMANA', 'week')
+      if (new Set(item.days.map((day) => day.date.slice(0, 7))).size > 1) table('MES', 'month')
+    }
   }
 
   text(draw, 'BOLETAS DEL DEPÓSITO', MARGIN, top, 9, true, MUTED)
