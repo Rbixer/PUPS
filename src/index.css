@@ -146,13 +146,17 @@
   pointer-events: none;
 }
 .admin .day-block {
-  padding: 6px 8px 6px 10px;
+  padding: 5px 8px 5px 10px;
   border-left: 3px solid var(--aqua-ink);
   border-radius: 10px;
   background: #fff;
   color: var(--navy-deep);
   box-shadow: var(--sh-2);
+  line-height: 1.2;
 }
+.admin .day-block strong,
+.admin .day-block span,
+.admin .day-block em { line-height: 1.2; }
 .admin .day-block.pendiente { background: linear-gradient(180deg, #fff, var(--aqua-soft)); }
 .admin .day-block.completada { border-left-color: var(--ok); background: var(--ok-bg); color: #0c5f45; }
 .admin .day-block strong { font-family: var(--font-heading); font-size: 13px; font-weight: 700; }
