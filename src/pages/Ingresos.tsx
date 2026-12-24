@@ -6,7 +6,7 @@ import { INCOME_CATEGORIES } from '../ops'
 import { useStore } from '../store'
 
 export function Ingresos() {
-  const { state, addMovement } = useStore()
+  const { state, addMovement, certifyMovement } = useStore()
   const ingresos = state.movements.filter((item) => item.type === 'ingreso')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -64,6 +64,12 @@ export function Ingresos() {
           }
           setError('')
           setNotice(`Ingreso ${created.value.document} registrado.`)
+          if (form.category === 'Servicio' && form.invoiced) {
+            void certifyMovement(created.value.id).then((message) => {
+              if (message) setError(message)
+              else setNotice(`Ingreso ${created.value.document} registrado y factura certificada.`)
+            })
+          }
           setForm({ date: isoDate(), concept: '', amount: '', method: 'Efectivo', notes: '', folio: '', category: 'Servicio', invoiced: false })
         }}
       >

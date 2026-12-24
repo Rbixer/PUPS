@@ -1,5 +1,7 @@
 import type { CloseFormDay, ExpenseRow, FormRow } from './closePdf'
-import { money } from './format'
+import type { DailyCut } from './dailyCut'
+import type { DepositSettlement } from './types'
+import { longDate, money } from './format'
 import { installedApp } from './standalone'
 
 const PAGE_W = 612
@@ -333,6 +335,7 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
     const summaryBottom = paintGrid(draw, rightX, summaryTop, [164, rightW - 164], [
       { cells: [{ text: 'VENTA TOTAL', bold: true }, { text: money(day.ventaTotal), align: 'right', bold: true }] },
       { size: 5.5, cells: [{ text: '(-) CHEQUES, TARJETAS, DEPÓSITOS, TRANSFERENCIAS' }, { text: money(day.nonCash), align: 'right' }] },
+      { size: 5.5, cells: [{ text: '(-) GASTOS PAGADOS EN EFECTIVO' }, { text: money(day.cashExpenseTotal), align: 'right' }] },
       { cells: [{ text: 'TOTAL PRODUCTOS', bold: true }, { text: money(day.productos), align: 'right', bold: true }] },
       { fill: 0.84, cells: [{ text: 'TOTAL A ENTREGAR', bold: true }, { text: money(day.entregar), align: 'right', bold: true }] },
     ], 18)
@@ -349,6 +352,258 @@ export function cashClosePdf(input: { title: string; days: CloseFormDay[] }) {
     sign('RECIBE', 450, signBase - 14, 8, false, '5C6168')
     sign('REVISÓ: CONTABILIDAD', PAGE_W / 2, signBase - 36, 8, false, '5C6168')
   }
+}
+
+/** Una página con el corte del día para entregar al administrador: logo, cifras clave y firmas. */
+export function dailyCutPdf(input: { cut: DailyCut; number?: string; responsable?: string; recibe?: string; logo?: Uint8Array | null; accounts?: { name: string; number: string }[] }) {
+  const { cut } = input
+  const page: Page = { commands: [], images: [] }
+  const draw = page.commands
+  const NAVY = '123376'
+  const DEEP = '0B1F4D'
+  const AQUA = '5CE1E6'
+  const INK = '17191D'
+  const MUTED = '5C6168'
+  const box = (x: number, y: number, w: number, h: number, hex: string) => {
+    const [r, g, b] = rgb(hex)
+    draw.push(`${num(r)} ${num(g)} ${num(b)} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f`)
+  }
+  const frame = (x: number, y: number, w: number, h: number, hex: string) => {
+    const [r, g, b] = rgb(hex)
+    draw.push(`${num(r)} ${num(g)} ${num(b)} RG 0.8 w ${num(x)} ${num(y)} ${num(w)} ${num(h)} re S`)
+  }
+  const right = (value: string, edge: number, y: number, size: number, bold: boolean, hex: string) => {
+    text(draw, value, edge - measure(value, size) * 1.08, y, size, bold, hex)
+  }
+  const center = (value: string, mid: number, y: number, size: number, bold: boolean, hex: string) => {
+    text(draw, value, mid - (measure(value, size) * 1.08) / 2, y, size, bold, hex)
+  }
+
+  // Banda de marca con el logo.
+  const bandH = 118
+  box(0, PAGE_H - bandH, PAGE_W, bandH, NAVY)
+  box(0, PAGE_H - bandH - 4, PAGE_W, 4, AQUA)
+  const logo = input.logo ? jpegSize(input.logo) : null
+  const logoSide = 84
+  const logoX = MARGIN
+  const logoY = PAGE_H - bandH + (bandH - logoSide) / 2
+  box(logoX - 3, logoY - 3, logoSide + 6, logoSide + 6, 'FFFFFF')
+  if (input.logo && logo) {
+    const scale = Math.min(logoSide / logo.width, logoSide / logo.height)
+    const w = logo.width * scale
+    const h = logo.height * scale
+    page.images.push({ name: 'Im1', data: input.logo, width: logo.width, height: logo.height })
+    draw.push(`q ${num(w)} 0 0 ${num(h)} ${num(logoX + (logoSide - w) / 2)} ${num(logoY + (logoSide - h) / 2)} cm /Im1 Do Q`)
+  }
+  const textX = logoX + logoSide + 22
+  text(draw, "PUP'S · PET SHOP Y GROOMING", textX, PAGE_H - 44, 9.5, true, AQUA)
+  text(draw, 'Corte diario', textX, PAGE_H - 76, 30, true, 'FFFFFF')
+  text(draw, longDate(cut.date), textX, PAGE_H - 98, 11, false, 'FFFFFF')
+  if (input.number) right(`No. ${input.number}`, PAGE_W - MARGIN, PAGE_H - 46, 11, true, 'FFFFFF')
+  right(cut.close ? 'Corte cerrado' : 'SIN CERRAR', PAGE_W - MARGIN, PAGE_H - 62, 9, true, cut.close ? AQUA : 'FFD166')
+
+  // Cifra principal.
+  let top = PAGE_H - bandH - 28
+  const heroH = 74
+  box(MARGIN, top - heroH, CONTENT_W, heroH, DEEP)
+  box(MARGIN, top - heroH, 6, heroH, AQUA)
+  text(draw, 'TOTAL A LIQUIDO A DEPOSITAR', MARGIN + 24, top - 28, 9.5, true, AQUA)
+  text(draw, 'Efectivo del día menos los gastos pagados en efectivo', MARGIN + 24, top - 46, 8.5, false, 'C9D3EA')
+  right(money(cut.liquido), PAGE_W - MARGIN - 20, top - 52, 30, true, 'FFFFFF')
+  top -= heroH + 18
+
+  // Actividad del día.
+  const tiles: [string, number][] = [['SERVICIOS', cut.servicios], ['VENTAS', cut.ventas], ['DOMICILIOS', cut.domicilios], ['HOSPEDAJE', cut.hospedaje]]
+  const gapX = 10
+  const tileW = (CONTENT_W - gapX * 3) / 4
+  const tileH = 58
+  tiles.forEach(([label, value], index) => {
+    const x = MARGIN + index * (tileW + gapX)
+    box(x, top - tileH, tileW, tileH, 'F2F6FB')
+    box(x, top - 3, tileW, 3, index % 2 === 0 ? NAVY : '0B7C84')
+    center(String(value), x + tileW / 2, top - 38, 26, true, NAVY)
+    center(label, x + tileW / 2, top - 52, 7.5, true, MUTED)
+  })
+  top -= tileH + 22
+
+  // Tabla del cuadre.
+  text(draw, 'TIPO DE CUADRE', MARGIN, top - 10, 9, true, MUTED)
+  text(draw, 'TOTAL', PAGE_W - MARGIN - 40, top - 10, 9, true, MUTED)
+  top -= 18
+  const rows: { label: string; value: string; tone?: 'plain' | 'strong' | 'bad' | 'final' }[] = [
+    { label: 'Efectivo', value: money(cut.efectivo) },
+    { label: 'Tarjetas / transferencias', value: money(cut.tarjetasTransferencias) },
+    { label: 'TOTAL VENTAS', value: money(cut.totalVentas), tone: 'strong' },
+    ...(cut.otrosEfectivo ? [{ label: 'Otros ingresos en efectivo (aportes, préstamos)', value: money(cut.otrosEfectivo) }] : []),
+    { label: 'Gastos pagados en efectivo', value: `- ${money(cut.gastos)}`, tone: 'bad' as const },
+    { label: 'TOTAL EFECTIVO', value: money(cut.totalEfectivo), tone: 'strong' },
+    { label: 'TOTAL A LIQUIDO A DEPOSITAR', value: money(cut.liquido), tone: 'final' },
+  ]
+  const rowH = 26
+  rows.forEach((row, index) => {
+    const y = top - rowH
+    if (row.tone === 'final') box(MARGIN, y, CONTENT_W, rowH, NAVY)
+    else if (row.tone === 'strong') box(MARGIN, y, CONTENT_W, rowH, 'DCE6F5')
+    else if (index % 2 === 0) box(MARGIN, y, CONTENT_W, rowH, 'F7F9FC')
+    const hex = row.tone === 'final' ? 'FFFFFF' : row.tone === 'bad' ? 'B3261E' : INK
+    const bold = row.tone === 'strong' || row.tone === 'final'
+    text(draw, row.label, MARGIN + 12, y + 9, bold ? 10.5 : 10, bold, hex)
+    right(row.value, PAGE_W - MARGIN - 12, y + 9, bold ? 11.5 : 10.5, bold, hex)
+    top = y
+  })
+  frame(MARGIN, top, CONTENT_W, rows.length * rowH, 'C5D0E4')
+  top -= 22
+
+  // Detalle de gastos.
+  text(draw, 'DETALLE DE GASTOS', MARGIN, top - 8, 9, true, MUTED)
+  top -= 16
+  const shown = cut.expenses.slice(0, 8)
+  if (!shown.length) {
+    text(draw, 'Sin gastos este día', MARGIN + 4, top - 10, 9.5, false, MUTED)
+    top -= 18
+  }
+  for (const item of shown) {
+    const label = fitLine(`${item.concept}${item.cash ? '' : ` · ${item.method.toLocaleLowerCase('es')} (no resta)`}`, 9.5, CONTENT_W - 110)
+    text(draw, label, MARGIN + 4, top - 10, 9.5, false, INK)
+    right(money(item.amount), PAGE_W - MARGIN - 4, top - 10, 9.5, false, INK)
+    draw.push(`0.85 0.88 0.93 RG 0.4 w ${num(MARGIN)} ${num(top - 15)} m ${num(PAGE_W - MARGIN)} ${num(top - 15)} l S`)
+    top -= 17
+  }
+  if (cut.expenses.length > shown.length) {
+    const more = cut.expenses.slice(shown.length)
+    text(draw, `Y ${more.length} gastos más`, MARGIN + 4, top - 10, 9.5, false, MUTED)
+    right(money(more.reduce((sum, item) => sum + item.amount, 0)), PAGE_W - MARGIN - 4, top - 10, 9.5, false, MUTED)
+    top -= 17
+  }
+  if (cut.close) {
+    top -= 8
+    const diff = cut.close.difference
+    const note = diff === 0 ? 'cuadró exacto' : diff > 0 ? `sobran ${money(diff)}` : `faltan ${money(-diff)}`
+    text(draw, `Conteo de caja: ${money(cut.close.counted)} contados de ${money(cut.close.expected)} esperados (${note}).`, MARGIN + 4, top - 10, 9, false, MUTED)
+    top -= 18
+  }
+  for (const account of (input.accounts ?? []).filter((item) => item.number)) {
+    text(draw, `Cuenta de depósito: ${account.name} · ${account.number}`, MARGIN + 4, top - 10, 8.5, false, MUTED)
+    top -= 14
+  }
+
+  // Firmas.
+  const signY = Math.min(top - 46, 150)
+  const line = (cx: number) => draw.push(`0.09 0.1 0.11 RG 0.8 w ${num(cx - 110)} ${num(signY)} m ${num(cx + 110)} ${num(signY)} l S`)
+  line(150)
+  line(PAGE_W - 150)
+  if (input.responsable?.trim()) center(fitLine(input.responsable.trim(), 10, 210), 150, signY + 6, 10, true, INK)
+  center(fitLine((input.recibe ?? 'Monica Martinez').trim(), 10, 210), PAGE_W - 150, signY + 6, 10, true, INK)
+  center('ENTREGA', 150, signY - 14, 8, false, MUTED)
+  center('RECIBE', PAGE_W - 150, signY - 14, 8, false, MUTED)
+  box(0, 0, PAGE_W, 30, NAVY)
+  center("PUP'S · Pet Shop y Grooming · Corte diario", PAGE_W / 2, 11, 8, false, 'FFFFFF')
+
+  return build([page], `Corte diario ${cut.date}`)
+}
+
+/** El cuadre guardado de varios días: cada día, las boletas del depósito y la diferencia. */
+export function settlementPdf(input: { settlement: DepositSettlement; deposits: { reference: string; bank: string; amount: number }[]; by?: string; recibe?: string; logo?: Uint8Array | null }) {
+  const { settlement: item } = input
+  const page: Page = { commands: [], images: [] }
+  const draw = page.commands
+  const NAVY = '123376'
+  const AQUA = '5CE1E6'
+  const INK = '17191D'
+  const MUTED = '5C6168'
+  const box = (x: number, y: number, w: number, h: number, hex: string) => {
+    const [r, g, b] = rgb(hex)
+    draw.push(`${num(r)} ${num(g)} ${num(b)} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f`)
+  }
+  const right = (value: string, edge: number, y: number, size: number, bold: boolean, hex: string) => text(draw, value, edge - measure(value, size) * 1.08, y, size, bold, hex)
+  const center = (value: string, mid: number, y: number, size: number, bold: boolean, hex: string) => text(draw, value, mid - (measure(value, size) * 1.08) / 2, y, size, bold, hex)
+
+  const bandH = 104
+  box(0, PAGE_H - bandH, PAGE_W, bandH, NAVY)
+  box(0, PAGE_H - bandH - 4, PAGE_W, 4, AQUA)
+  const logo = input.logo ? jpegSize(input.logo) : null
+  const side = 72
+  const ly = PAGE_H - bandH + (bandH - side) / 2
+  box(MARGIN - 3, ly - 3, side + 6, side + 6, 'FFFFFF')
+  if (input.logo && logo) {
+    const scale = Math.min(side / logo.width, side / logo.height)
+    const w = logo.width * scale
+    const h = logo.height * scale
+    page.images.push({ name: 'Im1', data: input.logo, width: logo.width, height: logo.height })
+    draw.push(`q ${num(w)} 0 0 ${num(h)} ${num(MARGIN + (side - w) / 2)} ${num(ly + (side - h) / 2)} cm /Im1 Do Q`)
+  }
+  const tx = MARGIN + side + 20
+  text(draw, "PUP'S · PET SHOP Y GROOMING", tx, PAGE_H - 40, 9.5, true, AQUA)
+  text(draw, 'Cuadre de depósito', tx, PAGE_H - 70, 26, true, 'FFFFFF')
+  text(draw, `${longDate(item.from)} al ${longDate(item.to)}`, tx, PAGE_H - 90, 10.5, false, 'FFFFFF')
+  right(`No. ${String(item.number).padStart(2, '0')}`, PAGE_W - MARGIN, PAGE_H - 42, 11, true, 'FFFFFF')
+
+  let top = PAGE_H - bandH - 24
+  const cards: [string, string, string][] = [
+    ['A DEPOSITAR', money(item.toDeposit), NAVY],
+    ['DEPOSITADO', money(item.deposited), '0B7C84'],
+    [item.gap === 0 ? 'DIFERENCIA' : item.gap > 0 ? 'QUEDA EN CAJA' : 'DIFERENCIA', money(item.gap), item.gap === 0 ? '2E7D32' : 'B3261E'],
+  ]
+  const gapX = 10
+  const cardW = (CONTENT_W - gapX * 2) / 3
+  cards.forEach(([label, value, hex], index) => {
+    const x = MARGIN + index * (cardW + gapX)
+    box(x, top - 60, cardW, 60, 'F2F6FB')
+    box(x, top - 3, cardW, 3, hex)
+    center(value, x + cardW / 2, top - 36, 18, true, hex)
+    center(label, x + cardW / 2, top - 51, 7.5, true, MUTED)
+  })
+  top -= 82
+
+  const columns = [MARGIN + 6, MARGIN + 128, MARGIN + 214, MARGIN + 300, MARGIN + 386, MARGIN + 466]
+  const heads = ['DÍA', 'EFECT. NETO', 'TARJETA', 'TRANSFER.', 'GASTOS EF.', 'DIF. CONTEO']
+  box(MARGIN, top - 22, CONTENT_W, 22, NAVY)
+  heads.forEach((label, index) => text(draw, label, columns[index], top - 15, 7.5, true, 'FFFFFF'))
+  top -= 22
+  const days = item.days.slice(0, 22)
+  days.forEach((day, index) => {
+    if (index % 2 === 0) box(MARGIN, top - 19, CONTENT_W, 19, 'F7F9FC')
+    const diff = day.difference
+    const cells = [longDate(day.date), money(day.cash), money(day.card), money(day.transfer), money(day.expenses), diff === null ? 'sin corte' : diff === 0 ? 'exacto' : money(diff)]
+    cells.forEach((value, col) => text(draw, fitLine(value, 8.5, col === 0 ? 118 : 80), columns[col], top - 13, 8.5, false, col === 5 && diff !== null && diff !== 0 ? 'B3261E' : INK))
+    top -= 19
+  })
+  if (item.days.length > days.length) {
+    const rest = item.days.slice(days.length)
+    text(draw, `Y ${rest.length} días más · efectivo ${money(rest.reduce((sum, day) => sum + day.cash, 0))}`, columns[0], top - 13, 8.5, false, MUTED)
+    top -= 19
+  }
+  box(MARGIN, top - 22, CONTENT_W, 22, 'DCE6F5')
+  text(draw, 'TOTAL DE LOS DÍAS', columns[0], top - 15, 9, true, INK)
+  right(money(item.toDeposit), PAGE_W - MARGIN - 10, top - 15, 10, true, INK)
+  top -= 44
+
+  text(draw, 'BOLETAS DEL DEPÓSITO', MARGIN, top, 9, true, MUTED)
+  top -= 16
+  for (const deposit of input.deposits) {
+    text(draw, fitLine(`Boleta ${deposit.reference} · ${deposit.bank}`, 10, CONTENT_W - 120), MARGIN + 4, top, 10, false, INK)
+    right(money(deposit.amount), PAGE_W - MARGIN - 4, top, 10, true, INK)
+    top -= 17
+  }
+  if (item.note.trim()) {
+    top -= 6
+    for (const row of wrap(`Nota: ${item.note.trim()}`, 9, CONTENT_W - 8).slice(0, 4)) {
+      text(draw, row, MARGIN + 4, top, 9, false, MUTED)
+      top -= 13
+    }
+  }
+
+  const signY = Math.min(top - 50, 130)
+  const line = (cx: number) => draw.push(`0.09 0.1 0.11 RG 0.8 w ${num(cx - 110)} ${num(signY)} m ${num(cx + 110)} ${num(signY)} l S`)
+  line(150)
+  line(PAGE_W - 150)
+  if (input.by?.trim()) center(fitLine(input.by.trim(), 10, 210), 150, signY + 6, 10, true, INK)
+  center(fitLine((input.recibe ?? 'Monica Martinez').trim(), 10, 210), PAGE_W - 150, signY + 6, 10, true, INK)
+  center('ENTREGA', 150, signY - 14, 8, false, MUTED)
+  center('RECIBE', PAGE_W - 150, signY - 14, 8, false, MUTED)
+  box(0, 0, PAGE_W, 30, NAVY)
+  center("PUP'S · Pet Shop y Grooming · Cuadre de depósito", PAGE_W / 2, 11, 8, false, 'FFFFFF')
+  return build([page], `Cuadre de depósito ${String(item.number).padStart(2, '0')}`)
 }
 
 /** Lista para el proveedor: productos y cantidades, sin costos ni precios de venta. */

@@ -196,6 +196,8 @@ export type Appointment = {
   coatRecovery?: boolean
   /** Monto del adicional. El costo de la cita sigue siendo solo el servicio. */
   coatRecoveryAmount?: number
+  /** Servicio a domicilio o hospedaje. El corte diario lo cuenta aparte. */
+  special?: SpecialKind
   cost: number
   /** Código visible de la mascota (P-1001…) para no confundir homónimos. */
   petCode?: string
@@ -235,11 +237,54 @@ export type Movement = {
   withTax?: boolean
   /** Cobro facturado. Se marca al cobrar; si falta, el cobro cuenta como sin factura. */
   invoiced?: boolean
+  /** Factura electrónica certificada por INFILE. Solo la escribe el servidor. */
+  fel?: FelStamp
   /** Rubro del gasto para el estado de resultados. */
+  area?: ExpenseArea
+  /** Autorización con la que un trabajador reportó este gasto. */
+  expenseAuthId?: string
+  /** Gasto fijo diario con el que se registró. Con la fecha evita repetirlo el mismo día. */
+  dailyId?: string
+  /** Cobro de domicilio o de hospedaje. El corte diario lo cuenta aparte. */
+  special?: SpecialKind
+}
+
+export type SpecialKind = 'domicilio' | 'hospedaje'
+
+/** Gasto que se repite cada día (almuerzo, transporte…). Se registra con un toque desde el corte de caja. */
+export type DailyExpense = {
+  id: string
+  name: string
+  category: string
+  /** Monto habitual y tope: el día se puede registrar por menos, no por más. */
+  amount: number
+  method: string
+  active: boolean
   area?: ExpenseArea
 }
 
 export type ExpenseArea = 'administrativo' | 'venta' | 'servicio'
+
+export type ExpenseAuthStatus = 'pendiente' | 'usado' | 'anulado'
+
+/** Código que Monica da al autorizar un gasto. El trabajador lo escribe para reportarlo. */
+export type ExpenseAuth = {
+  id: string
+  code: string
+  concept: string
+  /** Tope. El reporte no puede pasarlo. */
+  amount: number
+  category: string
+  area: ExpenseArea
+  createdBy?: string
+  createdAt: string
+  status: ExpenseAuthStatus
+  movementId?: string
+  usedBy?: string
+  usedAt?: string
+  /** Lo que realmente se reportó, cuando el código ya se usó. */
+  reportedAmount?: number
+}
 
 /** Categorías de inventario/tienda. Las extras del negocio se guardan en settings.productCategories. */
 export type ShopCategoryName = string
@@ -302,8 +347,26 @@ export type Sale = {
   document: string
   userId?: string
   invoiced?: boolean
+  /** Factura electrónica certificada por INFILE. Solo la escribe el servidor. */
+  fel?: FelStamp
   /** Compra de un trabajador; si se paga con descuento en planilla queda pendiente hasta la planilla. */
   employeeId?: string
+  /** Domicilio u hospedaje, para el corte diario. */
+  special?: SpecialKind
+}
+
+/** Resultado de certificar o anular un DTE. Las llaves de INFILE no viven aquí. */
+export type FelStamp = {
+  status: 'certificada' | 'anulada' | 'error'
+  uuid?: string
+  serie?: string
+  numero?: string
+  certifiedAt?: string
+  cancelledAt?: string
+  identifier: string
+  error?: string
+  /** Aviso de INFILE, por ejemplo que el documento es de pruebas. */
+  warning?: string
 }
 
 export type StockKind = 'inicial' | 'compra' | 'venta' | 'pedido' | 'ajuste' | 'consumo' | 'anulación'
@@ -530,6 +593,40 @@ export type CashDeposit = {
   photo?: string
   /** Corte en el que se registró. */
   closeId?: string
+  /** Cuadre de depósito en el que se registró. */
+  settlementId?: string
+}
+
+/** Un día dentro de un cuadre de depósito, tal como estaba al guardarlo. */
+export type SettlementDay = {
+  date: string
+  /** Efectivo cobrado menos gastos en efectivo de ese día. */
+  cash: number
+  card: number
+  transfer: number
+  expenses: number
+  /** Ya depositado en los cierres de ese día. */
+  deposited: number
+  /** Diferencia del conteo de ese día; falta si el día no tiene cierre. */
+  difference: number | null
+}
+
+/** Cuadre de varios días al mandar el dinero al banco. Una vez guardado no se cambia. */
+export type DepositSettlement = {
+  id: string
+  number: number
+  from: string
+  to: string
+  days: SettlementDay[]
+  /** Efectivo de los días menos lo ya depositado en sus cierres. */
+  toDeposit: number
+  deposited: number
+  /** Lo que falta o sobra contra lo que se debía depositar. */
+  gap: number
+  depositIds: string[]
+  note: string
+  by: string
+  at: string
 }
 
 export type Lead = {
@@ -564,6 +661,22 @@ export type Settings = {
   productCategories?: string[]
   /** Cuentas donde se depositan las boletas del corte. */
   bankAccounts?: BankAccount[]
+  /** Datos fiscales del emisor. Las llaves de INFILE van en el servidor, no aquí. */
+  fel?: FelEmitter
+}
+
+export type FelEmitter = {
+  nit: string
+  name: string
+  tradeName: string
+  establishment: string
+  email: string
+  address: string
+  postalCode: string
+  municipality: string
+  department: string
+  /** GEN régimen general, PEQ pequeño contribuyente. */
+  affiliation: 'GEN' | 'PEQ'
 }
 
 export type SiteReview = { name: string; text: string }
@@ -635,7 +748,13 @@ export type AppState = {
   tasks?: Task[]
   cashCloses?: CashClose[]
   deposits?: CashDeposit[]
+  /** Cuadres de depósito guardados. */
+  settlements?: DepositSettlement[]
+  /** Gastos que se repiten cada día. */
+  dailyExpenses?: DailyExpense[]
   attendance?: Attendance[]
+  /** Códigos con los que se autoriza un gasto para que otra persona lo reporte. */
+  expenseAuths?: ExpenseAuth[]
   /** Último número usado por serie (ING, EG, VEN, COM, CXP, FOLIO). Evita repetir documentos borrados. */
   counters?: Record<string, number>
 }

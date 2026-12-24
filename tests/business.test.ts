@@ -558,8 +558,9 @@ describe('corte de caja', () => {
       ventaTotal: 90,
       nonCash: 40,
       productos: 0,
-      entregar: 50,
+      entregar: 35,
       expenseTotal: 15,
+      cashExpenseTotal: 15,
       float: 0,
     })
     const sheets = closeDaySheets(
@@ -789,3 +790,121 @@ describe('alertas', () => {
   })
 })
 
+describe('autorización de gastos', () => {
+  const draft = { concept: 'Comida del equipo', amount: 80, category: 'Otros gastos' as const, area: 'administrativo' as const, by: 'u-admin' }
+
+  it('genera un código y el reporte queda en gastos sin pasar el tope', () => {
+    const seed = createSeed()
+    const issued = apply(seed, ops.issueExpenseAuth(seed, draft))
+    expect(issued.value.code).toMatch(/^[A-Z2-9]{4}$/)
+    expect(issued.value.status).toBe('pendiente')
+    const over = ops.reportExpenseAuth(issued.state, { code: issued.value.code, amount: 81, concept: 'Almuerzo', date: isoDate(), method: 'Efectivo' })
+    expect(over.ok).toBe(false)
+    const reported = apply(
+      issued.state,
+      ops.reportExpenseAuth(issued.state, { code: ` ${issued.value.code.toLowerCase()} `, amount: 65, concept: 'Almuerzo', notes: 'Pupusas', date: isoDate(), method: 'Efectivo', by: 'u-worker' }),
+    )
+    expect(reported.value.movement.amount).toBe(65)
+    expect(reported.value.movement.type).toBe('egreso')
+    expect(reported.value.movement.category).toBe('Otros gastos')
+    expect(reported.value.movement.area).toBe('administrativo')
+    expect(reported.value.movement.notes).toContain(issued.value.code)
+    expect(reported.value.movement.notes).toContain('Pupusas')
+    expect(reported.value.auth.status).toBe('usado')
+    expect(reported.value.auth.reportedAmount).toBe(65)
+    const again = ops.reportExpenseAuth(reported.state, { code: issued.value.code, amount: 10, concept: 'Otro', date: isoDate(), method: 'Efectivo' })
+    expect(again.ok).toBe(false)
+  })
+
+  it('anula un código pendiente y la caja chica no deja reportar de más', () => {
+    const seed = createSeed()
+    const issued = apply(seed, ops.issueExpenseAuth(seed, draft))
+    const short = ops.reportExpenseAuth(issued.state, { code: issued.value.code, amount: 10, concept: 'Agua', date: isoDate(), method: 'Caja chica' })
+    expect(short.ok).toBe(false)
+    const cancelled = apply(issued.state, ops.cancelExpenseAuth(issued.state, issued.value.id))
+    expect(cancelled.state.expenseAuths?.[0].status).toBe('anulado')
+    const late = ops.reportExpenseAuth(cancelled.state, { code: issued.value.code, amount: 10, concept: 'Agua', date: isoDate(), method: 'Efectivo' })
+    expect(late.ok).toBe(false)
+    expect(ops.cancelExpenseAuth(cancelled.state, issued.value.id).ok).toBe(false)
+  })
+
+  it('sin permiso de gastos solo entra el egreso del código', () => {
+    const seed = createSeed()
+    const issued = apply(seed, ops.issueExpenseAuth(seed, draft))
+    const reported = ops.reportExpenseAuth(issued.state, { code: issued.value.code, amount: 40, concept: 'Hielo', date: isoDate(), method: 'Efectivo', by: 'u-worker' })
+    if (!reported.ok) throw new Error(reported.error)
+    const forged: Movement = {
+      id: 'falso',
+      type: 'egreso',
+      date: isoDate(),
+      concept: 'Gasto inventado',
+      amount: 500,
+      method: 'Efectivo',
+      notes: '',
+      document: 'EG-999',
+      category: 'Alquiler',
+    }
+    const tagged = { ...reported.value.movement, category: 'Alquiler', area: 'venta' as const }
+    const incomingMovements = [tagged, forged, ...issued.state.movements]
+    const settled = ops.settleExpenseAuths({
+      canManage: false,
+      userId: 'u-recepcion',
+      current: issued.state,
+      guardedMovements: incomingMovements,
+      incomingMovements,
+      incomingAuths: reported.value ? issued.state.expenseAuths!.map((item) => (item.id === issued.value.id ? { ...item, status: 'usado' as const, amount: 900, movementId: tagged.id } : item)) : [],
+    })
+    expect(settled.movements.some((item) => item.id === 'falso')).toBe(false)
+    const kept = settled.movements.find((item) => item.id === tagged.id)
+    expect(kept?.amount).toBe(40)
+    expect(kept?.category).toBe('Otros gastos')
+    expect(kept?.area).toBe('administrativo')
+    const auth = settled.expenseAuths.find((item) => item.id === issued.value.id)
+    expect(auth?.status).toBe('usado')
+    expect(auth?.amount).toBe(80)
+    expect(auth?.usedBy).toBe('u-recepcion')
+    const again = ops.settleExpenseAuths({
+      canManage: false,
+      userId: 'u-recepcion',
+      current: { ...issued.state, ...settled },
+      guardedMovements: [...settled.movements, { ...forged, id: 'otro-falso' }],
+      incomingMovements: [...settled.movements, { ...forged, id: 'otro-falso', expenseAuthId: issued.value.id }],
+      incomingAuths: settled.expenseAuths.map((item) => ({ ...item, status: 'usado' as const })),
+    })
+    expect(again.movements.some((item) => item.id === 'otro-falso')).toBe(false)
+  })
+
+  it('un trabajador no inventa autorizaciones ni se pasa del tope', () => {
+    const seed = createSeed()
+    const fake = { id: 'a1', code: 'ZZZ9', concept: 'X', amount: 10, category: 'Otros gastos', area: 'administrativo' as const, createdAt: '2026-12-03T00:00:00.000Z', status: 'pendiente' as const }
+    const invented = ops.settleExpenseAuths({
+      canManage: false,
+      current: seed,
+      guardedMovements: seed.movements,
+      incomingMovements: seed.movements,
+      incomingAuths: [fake],
+    })
+    expect(invented.expenseAuths).toEqual([])
+    const issued = apply(seed, ops.issueExpenseAuth(seed, draft))
+    const huge: Movement = {
+      id: 'mov-grande',
+      type: 'egreso',
+      date: isoDate(),
+      concept: 'De más',
+      amount: 200,
+      method: 'Efectivo',
+      notes: '',
+      document: 'EG-998',
+      expenseAuthId: issued.value.id,
+    }
+    const over = ops.settleExpenseAuths({
+      canManage: false,
+      current: issued.state,
+      guardedMovements: issued.state.movements,
+      incomingMovements: [huge, ...issued.state.movements],
+      incomingAuths: issued.state.expenseAuths!.map((item) => ({ ...item, status: 'usado' as const, movementId: huge.id })),
+    })
+    expect(over.movements.some((item) => item.id === huge.id)).toBe(false)
+    expect(over.expenseAuths[0].status).toBe('pendiente')
+  })
+})

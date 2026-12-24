@@ -1,7 +1,8 @@
 import { useState, type ChangeEvent } from 'react'
 import { closeDaySheets } from '../closePdf'
 import { cashClosePdf, saveConstanciaPdf } from '../constanciaPdf'
-import { amountOf, Field, Flash, Metrics, Tag } from '../components/ui'
+import { amountOf, Field, Flash, Metrics, Tabs, Tag } from '../components/ui'
+import { CorteDiario, CuadreDeposito } from './CorteDiario'
 import { count, isoDate, longDate, money } from '../format'
 import { shrinkImage } from '../image'
 import {
@@ -64,7 +65,29 @@ function stamp(value: string) {
   return new Date(value).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+type CorteTab = 'cierre' | 'diario' | 'cuadre'
+
+/** Corte de caja: el cierre de cada día, la planilla del corte diario y el cuadre de varios días para depositar. */
 export function CorteCaja() {
+  const [tab, setTab] = useState<CorteTab>('cierre')
+  return (
+    <section className="stack">
+      <Tabs
+        label="Corte de caja"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'cierre', label: 'Cierre y depósitos' },
+          { id: 'diario', label: 'Corte diario' },
+          { id: 'cuadre', label: 'Cuadre de depósito' },
+        ]}
+      />
+      {tab === 'cierre' ? <CorteCierre /> : tab === 'diario' ? <CorteDiario /> : <CuadreDeposito />}
+    </section>
+  )
+}
+
+function CorteCierre() {
   const { state, closeCash, currentUser } = useStore()
   const [date, setDate] = useState(isoDate())
   const [bills, setBills] = useState<Record<string, string>>({})
@@ -77,7 +100,7 @@ export function CorteCaja() {
   const closed = closes.find((item) => (item.from ?? item.date) <= date && date <= item.date)
   const live = closeWindow(state, date, 0)
   const again = live.again
-  const savedDeposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id) : state.deposits
+  const savedDeposits = closed ? (state.deposits ?? []).filter((item) => item.closeId !== closed.id && !item.settlementId) : state.deposits
   const savedSummary = closed ? cashSummary(state.movements, closed.date, closed.opening, { from: closed.from ?? closed.date, deposits: savedDeposits }) : null
   const summary = again || !closed ? live.summary : savedSummary!
   const split = closed?.split ?? summary.split
@@ -1213,7 +1236,7 @@ function Deposits() {
                     <button
                       type="button"
                       className="text-btn"
-                      disabled={!allows('corte_depositos')}
+                      disabled={!allows('corte_depositos') || Boolean(item.settlementId)}
                       onClick={() => {
                         if (!window.confirm(`¿Quitar el depósito de ${money(item.amount)}?`)) return
                         const result = removeDeposit(item.id)

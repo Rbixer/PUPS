@@ -16,7 +16,7 @@ import {
   UTILITIES,
 } from '../ops'
 import { useStore } from '../store'
-import type { ExpenseArea, FixedCost, Movement } from '../types'
+import type { ExpenseArea, ExpenseAuth, FixedCost, Movement } from '../types'
 
 const blankFixed = (): FixedCost => ({ id: '', name: '', category: 'Alquiler', amount: 0, day: 1, active: true, area: 'administrativo' })
 
@@ -42,13 +42,14 @@ function utilityCost(list: FixedCost[], name: string) {
 
 export function Gastos() {
   const { state } = useStore()
-  const [tab, setTab] = useState<'mes' | 'servicios' | 'chica' | 'fijos'>('mes')
+  const [tab, setTab] = useState<'mes' | 'servicios' | 'chica' | 'fijos' | 'autorizar'>('mes')
   const [cursor, setCursor] = useState(() => isoDate().slice(0, 7))
   const egresos = state.movements.filter((item) => item.type === 'egreso' && item.date.startsWith(cursor) && !isRefill(item))
   const fixed = (state.fixedCosts ?? []).filter((item) => item.active && !isUtility(item))
   const pendingFixed = fixed.filter((item) => !state.movements.some((move) => move.fixedId === item.id && move.period === cursor))
   const total = round2(egresos.reduce((sum, item) => sum + item.amount, 0))
   const petty = pettyBalance(state.movements)
+  const pendingAuths = (state.expenseAuths ?? []).filter((item) => item.status === 'pendiente').length
   const utilitiesPaid = UTILITIES.filter((name) => {
     const cost = utilityCost(state.fixedCosts ?? [], name)
     return cost && state.movements.some((move) => move.fixedId === cost.id && move.period === cursor)
@@ -94,12 +95,14 @@ export function Gastos() {
           { id: 'servicios', label: 'Pago de servicios', count: UTILITIES.length - utilitiesPaid },
           { id: 'chica', label: 'Caja chica' },
           { id: 'fijos', label: 'Gastos fijos', count: pendingFixed.length },
+          { id: 'autorizar', label: 'Autorizar', count: pendingAuths },
         ]}
       />
       {tab === 'mes' ? <MonthExpenses cursor={cursor} egresos={egresos} /> : null}
       {tab === 'servicios' ? <Utilities cursor={cursor} /> : null}
       {tab === 'chica' ? <PettyCash /> : null}
       {tab === 'fijos' ? <FixedCosts cursor={cursor} /> : null}
+      {tab === 'autorizar' ? <Authorizations /> : null}
     </section>
   )
 }
@@ -261,6 +264,7 @@ function MonthExpenses({ cursor, egresos }: { cursor: string; egresos: Movement[
                       <strong>{item.concept}</strong>
                       <small>
                         {item.document} · {longDate(item.date)} · {item.method} · {categoryOf(item)}
+                        {item.expenseAuthId ? ` · Código ${state.expenseAuths?.find((auth) => auth.id === item.expenseAuthId)?.code ?? ''}` : ''}
                       </small>
                     </td>
                     <td>
@@ -661,6 +665,169 @@ function FixedCosts({ cursor }: { cursor: string }) {
                             </button>
                           </div>
                         ) : null}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const AUTH_ORDER: Record<ExpenseAuth['status'], number> = { pendiente: 0, usado: 1, anulado: 2 }
+
+function Authorizations() {
+  const { state, issueExpenseAuth, cancelExpenseAuth } = useStore()
+  const [form, setForm] = useState({ concept: '', amount: '', category: 'Otros gastos', area: defaultArea('Otros gastos') as ExpenseArea })
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [issued, setIssued] = useState<ExpenseAuth | null>(null)
+  const list = [...(state.expenseAuths ?? [])].sort((a, b) => AUTH_ORDER[a.status] - AUTH_ORDER[b.status] || b.createdAt.localeCompare(a.createdAt))
+
+  async function copy(code: string) {
+    try {
+      await navigator.clipboard.writeText(code)
+      setNotice('Código copiado.')
+      setError('')
+    } catch {
+      setNotice('El código quedó en pantalla para copiarlo.')
+      setError('')
+    }
+  }
+
+  return (
+    <div className="biz-split">
+      <form
+        className="ledger biz-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const result = issueExpenseAuth({
+            concept: form.concept,
+            amount: amountOf(form.amount),
+            category: form.category,
+            area: form.area,
+          })
+          if (!result.ok) {
+            setError(result.error)
+            setNotice('')
+            setIssued(null)
+            return
+          }
+          setError('')
+          setNotice('Dile este código a quien va a hacer el gasto. Sirve una sola vez.')
+          setIssued(result.value)
+          setForm({ ...form, concept: '', amount: '' })
+        }}
+      >
+        <h2>Autorizar un gasto</h2>
+        <p className="hint">
+          El código se lo das a quien va a comprar. Esa persona lo escribe en <Link to="/admin/reportar-gasto">Reportar gasto</Link> y el gasto queda en la caja, sin pasar de este monto.
+        </p>
+        <Field label="Para qué es">
+          <input value={form.concept} onChange={(event) => setForm({ ...form, concept: event.target.value })} placeholder="Comida del equipo, hielo, shampoo…" required />
+        </Field>
+        <div className="form-pair">
+          <Field label="Monto máximo (Q)">
+            <input className="num" inputMode="decimal" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} required />
+          </Field>
+          <Field label="Categoría">
+            <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value, area: defaultArea(event.target.value) })}>
+              {EXPENSE_CATEGORIES.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <Field label="Rubro">
+          <select value={form.area} onChange={(event) => setForm({ ...form, area: event.target.value as ExpenseArea })}>
+            {EXPENSE_AREAS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Flash error={error} notice={issued ? '' : notice} />
+        {issued ? (
+          <div className="expense-code" role="status">
+            <span>Código de autorización</span>
+            <b>{issued.code}</b>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void copy(issued.code)}>
+              Copiar código
+            </button>
+            {notice ? <small>{notice}</small> : null}
+          </div>
+        ) : null}
+        <button type="submit" className="btn btn-primary">
+          Generar código
+        </button>
+      </form>
+      <div className="ledger">
+        <header className="module-bar">
+          <h2>Códigos</h2>
+          <span>{list.length}</span>
+        </header>
+        {list.length === 0 ? (
+          <p className="empty empty-inset">Todavía no hay códigos. Autoriza un gasto y comparte el código.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="biz-table">
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Para qué</th>
+                  <th className="num">Tope</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((item) => {
+                  const movement = state.movements.find((move) => move.id === item.movementId)
+                  const who = state.users.find((user) => user.id === item.usedBy)?.name
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <strong>{item.code}</strong>
+                        <small>{areaLabel(item.area)} · {item.category}</small>
+                      </td>
+                      <td>
+                        {item.concept}
+                        {item.status === 'usado' ? (
+                          <small>
+                            Reportó {money(item.reportedAmount ?? movement?.amount ?? 0)}
+                            {movement ? ` · ${movement.document}` : ''}
+                            {who ? ` · ${who}` : ''}
+                          </small>
+                        ) : null}
+                      </td>
+                      <td className="num">{money(item.amount)}</td>
+                      <td>
+                        {item.status === 'pendiente' ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              if (!window.confirm(`¿Anular el código ${item.code}? Ya no se podrá reportar ese gasto.`)) return
+                              const result = cancelExpenseAuth(item.id)
+                              if (!result.ok) {
+                                setError(result.error)
+                                setNotice('')
+                                return
+                              }
+                              setError('')
+                              setNotice(`El código ${item.code} quedó anulado.`)
+                              if (issued?.id === item.id) setIssued(null)
+                            }}
+                          >
+                            Anular
+                          </button>
+                        ) : (
+                          <Tag tone={item.status === 'usado' ? 'ok' : 'mute'}>{item.status === 'usado' ? 'Reportado' : 'Anulado'}</Tag>
+                        )}
                       </td>
                     </tr>
                   )

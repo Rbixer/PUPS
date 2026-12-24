@@ -47,7 +47,7 @@ function draftFrom(user: User): Draft {
 }
 
 export function Usuarios() {
-  const { state, allows, addUser, updateUser, toggleUser, updateSettings, exportBackup, importBackup } = useStore()
+  const { state, allows, addUser, updateUser, toggleUser, updateSettings, exportBackup, importBackup, felStatus } = useStore()
   const [params] = useSearchParams()
   const focusModule = NODES.find((node) => node.id === params.get('modulo'))?.label ?? ''
   const fileRef = useRef<HTMLInputElement>(null)
@@ -58,6 +58,7 @@ export function Usuarios() {
   const [form, setForm] = useState<Draft>(emptyDraft)
   const [settings, setSettings] = useState(state.settings)
   const [settingsTouched, setSettingsTouched] = useState(false)
+  const [felReady, setFelReady] = useState<{ configured: boolean; emitterReady: boolean } | null>(null)
   const [settingsError, setSettingsError] = useState('')
   const [busy, setBusy] = useState(false)
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null)
@@ -65,6 +66,29 @@ export function Usuarios() {
   useEffect(() => {
     if (!settingsTouched) setSettings(state.settings)
   }, [state.settings, settingsTouched])
+
+  useEffect(() => {
+    void felStatus().then(setFelReady)
+  }, [felStatus, state.settings.fel])
+
+  function editFel(patch: Partial<NonNullable<typeof settings.fel>>) {
+    editSettings({
+      fel: {
+        nit: '',
+        name: '',
+        tradeName: '',
+        establishment: '1',
+        email: '',
+        address: '',
+        postalCode: '01001',
+        municipality: '',
+        department: '',
+        affiliation: 'GEN',
+        ...settings.fel,
+        ...patch,
+      },
+    })
+  }
 
   function editSettings(patch: Partial<typeof settings>) {
     setSettingsTouched(true)
@@ -273,6 +297,7 @@ export function Usuarios() {
             hours: settings.hours.trim(),
             promoText: (settings.promoText ?? '').trim().slice(0, PROMO_MAX),
             promoLink,
+            ...(settings.fel ? { fel: settings.fel } : {}),
           })
           setSettingsTouched(false)
           setSettingsError('')
@@ -290,6 +315,47 @@ export function Usuarios() {
         </Field>
         <Field label="Dirección">
           <input value={settings.address} onChange={(event) => editSettings({ address: event.target.value })} />
+        </Field>
+        <h3>Factura electrónica</h3>
+        <p className="hint">Estos datos salen en la factura. Las llaves de INFILE se ponen en el servidor, no aquí.</p>
+        {felReady ? (
+          <p className="hint">
+            {felReady.configured ? 'El servidor ya tiene las llaves de INFILE.' : 'El servidor todavía no tiene las llaves de INFILE.'}{' '}
+            {felReady.emitterReady ? 'Los datos del emisor están completos.' : 'Faltan datos del emisor para certificar.'}
+          </p>
+        ) : null}
+        <Field label="NIT del emisor">
+          <input value={settings.fel?.nit ?? ''} onChange={(event) => editFel({ nit: event.target.value })} />
+        </Field>
+        <Field label="Nombre o razón social">
+          <input value={settings.fel?.name ?? ''} onChange={(event) => editFel({ name: event.target.value })} />
+        </Field>
+        <Field label="Nombre comercial">
+          <input value={settings.fel?.tradeName ?? ''} onChange={(event) => editFel({ tradeName: event.target.value })} />
+        </Field>
+        <Field label="Código de establecimiento">
+          <input value={settings.fel?.establishment ?? '1'} onChange={(event) => editFel({ establishment: event.target.value })} />
+        </Field>
+        <Field label="Correo del emisor">
+          <input value={settings.fel?.email ?? ''} onChange={(event) => editFel({ email: event.target.value })} />
+        </Field>
+        <Field label="Dirección fiscal">
+          <input value={settings.fel?.address ?? ''} onChange={(event) => editFel({ address: event.target.value })} />
+        </Field>
+        <Field label="Código postal">
+          <input value={settings.fel?.postalCode ?? '01001'} onChange={(event) => editFel({ postalCode: event.target.value })} />
+        </Field>
+        <Field label="Municipio">
+          <input value={settings.fel?.municipality ?? ''} onChange={(event) => editFel({ municipality: event.target.value })} />
+        </Field>
+        <Field label="Departamento">
+          <input value={settings.fel?.department ?? ''} onChange={(event) => editFel({ department: event.target.value })} />
+        </Field>
+        <Field label="Régimen en la factura">
+          <select value={settings.fel?.affiliation ?? 'GEN'} onChange={(event) => editFel({ affiliation: event.target.value === 'PEQ' ? 'PEQ' : 'GEN' })}>
+            <option value="GEN">General</option>
+            <option value="PEQ">Pequeño contribuyente</option>
+          </select>
         </Field>
         <Field label="Horario">
           <input value={settings.hours} onChange={(event) => editSettings({ hours: event.target.value })} />

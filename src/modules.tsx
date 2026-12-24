@@ -14,6 +14,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
       { to: '/admin/fichas', label: 'Fichas', detail: 'Historial y comportamiento de cada mascota.', end: false, permission: 'fichas' },
       { to: '/admin/clientes', label: 'Clientes', detail: 'Tutores, mascotas, visitas y compras.', end: false, permission: 'clientes' },
       { to: '/admin/tareas', label: 'Tareas', detail: 'Pendientes asignados al equipo.', end: false, permission: 'tareas' },
+      { to: '/admin/reportar-gasto', label: 'Reportar gasto', detail: 'Con el código de un gasto autorizado.', end: false },
       { to: '/admin/whatsapp', label: 'WhatsApp', detail: 'Chat del negocio con los clientes.', end: false, permission: 'whatsapp' },
     ],
   },
@@ -84,6 +85,7 @@ const ICON_TONES: Record<string, string> = {
   '/admin/fichas': '#8B5CF6',
   '/admin/clientes': '#0EA5E9',
   '/admin/tareas': '#10B981',
+  '/admin/reportar-gasto': '#C2410C',
   '/admin/whatsapp': '#128C7E',
   '/admin/ventas': '#F97316',
   '/admin/tienda': '#EC4899',
@@ -206,6 +208,12 @@ const PATHS: Record<string, ReactNode> = {
     <>
       <rect x="4" y="4" width="16" height="16" rx="2.5" />
       <path d="m8 12 2.6 2.6L16 9.2" />
+    </>
+  ),
+  '/admin/reportar-gasto': (
+    <>
+      <path d="M7 3.5h8l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5z" />
+      <path d="M15 3.5V8h4.5M8.5 13h7M8.5 16.5h4" />
     </>
   ),
   '/admin/ventas': (

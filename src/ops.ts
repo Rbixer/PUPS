@@ -1,3 +1,4 @@
+import { EXPENSE_METHODS } from './catalog'
 import { isGroomingCharge } from './grooming'
 import { addDays, isoDate, money, newId, normalizePhone } from './format'
 import { appointmentDue } from './visit'
@@ -15,7 +16,12 @@ import type {
   DepositKind,
   CatalogItem,
   ExpenseArea,
+  ExpenseAuth,
+  DailyExpense,
+  DepositSettlement,
   FixedCost,
+  SettlementDay,
+  SpecialKind,
   Lead,
   Movement,
   Payable,
@@ -226,6 +232,7 @@ export function chargeAppointment(
       document: nextDocument(state, 'ingreso'),
       folio: appointment.folio,
       invoiced,
+      ...(appointment.special ? { special: appointment.special } : {}),
     }
     return { ok: true, value: { document: created.document, amount: created.amount, created: true }, patch: { movements: [created, ...movements] } }
   }
@@ -233,7 +240,8 @@ export function chargeAppointment(
   const due = appointmentDue(appointment)
   const concept = chargeConcept(appointment)
   const conceptDrift = Boolean(appointment.coatRecovery) !== existing.concept.includes('Recuperación de manto')
-  if (existing.amount === due && nextMethod === existing.method && !conceptDrift) return unchanged
+  const specialDrift = (existing.special ?? null) !== (appointment.special ?? null) && existing.notes === AUTO_CHARGE
+  if (existing.amount === due && nextMethod === existing.method && !conceptDrift && !specialDrift) return unchanged
   const problem = guard(existing.date)
   if (problem) return fail(problem)
   return {
@@ -241,7 +249,9 @@ export function chargeAppointment(
     value: { document: existing.document, amount: due, created: false },
     patch: {
       movements: movements.map((item) =>
-        item.id === existing.id ? { ...item, amount: due, method: nextMethod, ...(conceptDrift ? { concept } : {}) } : item,
+        item.id === existing.id
+          ? { ...item, amount: due, method: nextMethod, ...(conceptDrift ? { concept } : {}), ...(specialDrift ? { special: appointment.special } : {}) }
+          : item,
       ),
     },
   }
@@ -300,6 +310,8 @@ export type SaleInput = {
   invoiced?: boolean
   /** NIT del cliente; vacío es consumidor final. */
   nit?: string
+  /** Domicilio u hospedaje, para contarlo en el corte diario. */
+  special?: SpecialKind
 }
 
 /** NIT en mayúsculas y sin espacios ni guiones sobrantes; sin nada es consumidor final. */
@@ -383,6 +395,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     document: nextDocument(state, 'ingreso'),
     userId: input.userId,
     invoiced: Boolean(input.invoiced),
+    ...(input.special === 'domicilio' || input.special === 'hospedaje' ? { special: input.special } : {}),
   }
   const repriced = lines
     .filter((line) => line.listPrice !== undefined)
@@ -400,6 +413,7 @@ export function recordSale(state: AppState, input: SaleInput): Op<Sale> {
     category: 'Venta de mostrador',
     saleId: sale.id,
     invoiced: sale.invoiced,
+    ...(sale.special ? { special: sale.special } : {}),
   }
   return {
     ok: true,
@@ -1347,6 +1361,86 @@ export function payFixedCost(state: AppState, input: { fixedId: string; period: 
   return { ok: true, value: movement, patch: { movements: [movement, ...state.movements] } }
 }
 
+/** Plantilla de un gasto que se repite todos los días. */
+export function saveDailyExpense(state: AppState, item: DailyExpense): Op<DailyExpense> {
+  const name = item.name.trim()
+  const amount = round2(item.amount)
+  if (!name) return fail('Escribe el nombre del gasto.')
+  if (name.length > 80) return fail('El nombre del gasto es demasiado largo.')
+  if (!Number.isFinite(amount) || amount <= 0) return fail('El monto habitual debe ser mayor a cero.')
+  if (!(EXPENSE_METHODS as readonly string[]).includes(item.method)) return fail('Elige cómo se paga.')
+  const category = item.category || 'Otros gastos'
+  const next: DailyExpense = { ...item, id: item.id || newId(), name, amount, category, active: item.active !== false, area: item.area ?? defaultArea(category) }
+  const list = state.dailyExpenses ?? []
+  const exists = list.some((entry) => entry.id === next.id)
+  return { ok: true, value: next, patch: { dailyExpenses: exists ? list.map((entry) => (entry.id === next.id ? next : entry)) : [...list, next] } }
+}
+
+/** Quién y cuándo puede registrar un gasto diario: solo hoy o un día abierto, una vez por plantilla y día, y nunca por más del tope. */
+function dailyError(state: AppState, template: DailyExpense | undefined, input: { date: string; amount: number; method: string }, ignore: Movement[] = []) {
+  if (!template || !template.active) return 'Ese gasto diario no existe o está desactivado.'
+  const amount = round2(input.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return 'El monto debe ser mayor a cero.'
+  if (amount > round2(template.amount)) return `El monto no puede pasar de ${money(template.amount)}, que es el tope de este gasto.`
+  if (!(EXPENSE_METHODS as readonly string[]).includes(input.method)) return 'Elige cómo se pagó.'
+  if (!input.date || input.date > isoDate()) return 'La fecha no puede ser futura.'
+  if (closedOn(state, input.date)) return 'La caja de ese día ya se cerró.'
+  if ([...state.movements, ...ignore].some((item) => item.dailyId === template.id && item.date === input.date && item.type === 'egreso')) {
+    return `${template.name} ya se registró ese día.`
+  }
+  return pettyShort(state.movements, input.method, amount)
+}
+
+function dailyMovement(state: AppState, template: DailyExpense, input: { id?: string; date: string; amount: number; method: string; at?: string; document?: string }): Movement {
+  let document = input.document?.trim() || nextDocument(state, 'egreso')
+  if (state.movements.some((item) => item.document === document)) document = nextDocument(state, 'egreso')
+  return {
+    id: input.id || newId(),
+    type: 'egreso',
+    date: input.date,
+    at: input.at || new Date().toISOString(),
+    concept: `${template.name} · gasto diario`,
+    area: template.area ?? defaultArea(template.category),
+    amount: round2(input.amount),
+    method: input.method,
+    notes: 'Gasto fijo diario.',
+    document,
+    category: template.category,
+    dailyId: template.id,
+  }
+}
+
+/** Registra el gasto diario de hoy en un toque. Baja el efectivo del corte si se pagó en efectivo. */
+export function payDailyExpense(state: AppState, input: { dailyId: string; date?: string; amount?: number; method?: string }): Op<Movement> {
+  const template = (state.dailyExpenses ?? []).find((item) => item.id === input.dailyId)
+  const date = input.date || isoDate()
+  const amount = input.amount ?? template?.amount ?? 0
+  const method = input.method || template?.method || ''
+  const problem = dailyError(state, template, { date, amount, method })
+  if (problem) return fail(problem)
+  const movement = dailyMovement(state, template!, { date, amount, method })
+  return { ok: true, value: movement, patch: { movements: [movement, ...state.movements] } }
+}
+
+/** El servidor deja pasar solo los egresos nuevos que vienen de una plantilla y los reescribe con los datos de la plantilla. */
+function acceptDailyExpenses(current: AppState, incoming: Movement[]) {
+  const known = new Set(current.movements.map((item) => item.id))
+  const accepted: Movement[] = []
+  for (const item of incoming) {
+    if (!item || typeof item.id !== 'string' || known.has(item.id) || item.type !== 'egreso' || typeof item.dailyId !== 'string') continue
+    const template = (current.dailyExpenses ?? []).find((entry) => entry.id === item.dailyId)
+    const input = { date: String(item.date ?? ''), amount: Number(item.amount), method: String(item.method ?? '') }
+    if (dailyError(current, template, input, accepted)) continue
+    accepted.push(dailyMovement(current, template!, { ...input, id: item.id, at: item.at, document: item.document }))
+  }
+  return accepted
+}
+
+/** Egresos de gasto diario que un usuario con acceso al corte puede sumar aunque no maneje gastos. */
+export function dailyExpensesFrom(current: AppState, incoming: Movement[] | undefined) {
+  return acceptDailyExpenses(current, Array.isArray(incoming) ? incoming : [])
+}
+
 export type WorkerPatch = Pick<User, 'commissionRate' | 'bonus' | 'incentive' | 'salaryAdvance' | 'workerExpense' | 'hiredAt' | 'salary' | 'salesGoal' | 'servicesGoal'>
 
 export function updateWorker(state: AppState, id: string, patch: WorkerPatch): Op<User> {
@@ -2008,6 +2102,18 @@ export function auditIncoming(
     }
     if (closeCore(prev) !== closeCore(next)) return 'Un corte ya cerrado no se puede modificar.'
   }
+  for (const prev of before.settlements ?? []) {
+    const next = (after.settlements ?? []).find((item) => item.id === prev.id)
+    if (!next) {
+      if (!replace) return 'Un cuadre guardado no se puede borrar.'
+      continue
+    }
+    if (stampSettlement(prev) !== stampSettlement(next)) return 'Un cuadre ya guardado no se puede modificar.'
+  }
+  if (!replace) {
+    const kept = new Set((after.deposits ?? []).map((item) => item.id))
+    if ((before.deposits ?? []).some((item) => item.settlementId && !kept.has(item.id))) return 'Una boleta de un cuadre guardado no se puede quitar.'
+  }
   for (const prev of before.purchases ?? []) {
     const next = (after.purchases ?? []).find((item) => item.id === prev.id)
     if (!next) {
@@ -2131,6 +2237,12 @@ export function auditIncoming(
       if (round2(summary.byMethod[method] ?? 0) !== round2(close.byMethod[method] ?? 0)) return 'El desglose por método de pago no cuadra.'
     }
   }
+    const knownSettlements = new Set((before.settlements ?? []).map((item) => item.id))
+  for (const item of after.settlements ?? []) {
+    if (knownSettlements.has(item.id)) continue
+    const problem = settlementProblem(user, after, item)
+    if (problem) return problem
+  }
   return null
 }
 
@@ -2211,8 +2323,166 @@ export function recordDeposit(state: AppState, input: { date: string; amount: nu
 export function removeDeposit(state: AppState, id: string): Op<null> {
   const deposit = (state.deposits ?? []).find((item) => item.id === id)
   if (!deposit) return fail('Ese depósito ya no existe.')
+  if (deposit.settlementId) return fail('Ese depósito es de un cuadre guardado y no se puede quitar.')
   if (closedOn(state, deposit.date)) return fail('Ese depósito ya entró en un corte y no se puede quitar.')
   return { ok: true, value: null, patch: { deposits: (state.deposits ?? []).filter((item) => item.id !== id) } }
+}
+
+const stampSettlement = (item: DepositSettlement) =>
+  JSON.stringify({
+    number: item.number,
+    from: item.from,
+    to: item.to,
+    days: item.days.map((day) => [day.date, round2(day.cash), round2(day.card), round2(day.transfer), round2(day.expenses), round2(day.deposited), day.difference === null ? null : round2(day.difference)]),
+    toDeposit: round2(item.toDeposit),
+    deposited: round2(item.deposited),
+    gap: round2(item.gap),
+    depositIds: [...item.depositIds].sort(),
+    note: item.note,
+    by: item.by,
+  })
+
+export type PendingSettlement = {
+  from: string
+  to: string
+  days: SettlementDay[]
+  /** Días con cobros o gastos que todavía no tienen corte. */
+  open: string[]
+  /** Efectivo de esos días menos lo que ya salió en los cierres. */
+  toDeposit: number
+}
+
+/** Primer día que el siguiente cuadre cubre: el que sigue al último cuadre, o al último depósito si todavía no hay ninguno. */
+export function settlementStart(state: Pick<AppState, 'movements' | 'deposits' | 'settlements'>, today = isoDate()) {
+  const last = [...(state.settlements ?? [])].sort((a, b) => b.to.localeCompare(a.to))[0]
+  if (last) return addDays(last.to, 1)
+  const deposit = [...(state.deposits ?? [])].sort((a, b) => b.date.localeCompare(a.date))[0]
+  if (deposit) return addDays(deposit.date, 1)
+  return state.movements.reduce((min, item) => (item.date < min ? item.date : min), today)
+}
+
+/** Lo que falta cuadrar desde el último cuadre hasta `to`, día por día. Es lo que se guarda al hacer el cuadre. */
+export function pendingSettlement(state: AppState, to = isoDate()): PendingSettlement {
+  const from = settlementStart(state, to)
+  const dates = new Set<string>()
+  const own = (state.deposits ?? []).filter((item) => !item.settlementId)
+  for (const item of state.movements) if (from <= item.date && item.date <= to) dates.add(item.date)
+  for (const item of own) if (from <= item.date && item.date <= to) dates.add(item.date)
+  const days: SettlementDay[] = [...dates].sort().map((date) => {
+    const summary = cashSummary(state.movements, date, 0, { deposits: own })
+    const rows = methodBreakdown(summary.movements)
+    const collected = (method: string) => {
+      const row = rows.find((item) => item.method === method)
+      return row ? round2(row.servicios + row.ventas + row.otros) : 0
+    }
+    const closes = (state.cashCloses ?? []).filter((item) => item.date === date)
+    return {
+      date,
+      cash: round2(summary.cashIn - summary.cashOut),
+      card: collected('Tarjeta'),
+      transfer: collected('Transferencia'),
+      expenses: round2(summary.cashOut),
+      deposited: summary.deposited,
+      difference: closes.length ? round2(closes.reduce((sum, item) => sum + item.difference, 0)) : null,
+    }
+  })
+  const open = [...new Set(state.movements.filter((item) => from <= item.date && item.date <= to).map((item) => item.date))]
+    .filter((date) => !(state.cashCloses ?? []).some((item) => (item.from ?? item.date) <= date && date <= item.date))
+    .sort()
+  return { from, to, days, open, toDeposit: round2(days.reduce((sum, day) => sum + day.cash - day.deposited, 0)) }
+}
+
+export type SettlementSlip = { accountId: string; reference: string; amount: number; photo?: string }
+
+/** Guarda el cuadre de los días pendientes y registra las boletas con las que se depositó. */
+export function createSettlement(state: AppState, input: { to: string; slips: SettlementSlip[]; note: string; userId?: string }): Op<DepositSettlement> {
+  if (!input.userId) return fail('Vuelve a entrar al panel.')
+  if (!input.to || input.to > isoDate()) return fail('Elige hasta qué día cuadras.')
+  const pending = pendingSettlement(state, input.to)
+  if (pending.days.length === 0) return fail('No hay días pendientes de cuadrar hasta esa fecha.')
+  if (pending.open.length) return fail(`Cierra primero el corte del ${pending.open[0]}. Un cuadre solo junta días ya cerrados.`)
+  const slips = input.slips.map((item) => ({ ...item, amount: round2(item.amount), reference: item.reference.trim() })).filter((item) => item.amount > 0)
+  const deposited = round2(slips.reduce((sum, item) => sum + item.amount, 0))
+  if (slips.length === 0) return fail('Agrega la boleta con lo que se depositó.')
+  for (const slip of slips) {
+    const account = (state.settings.bankAccounts ?? []).find((item) => item.id === slip.accountId)
+    if (!account) return fail('Elige la cuenta de la boleta.')
+    if (!slip.reference) return fail('Anota el número de cada boleta.')
+  }
+  if (deposited > Math.max(0, pending.toDeposit)) {
+    return fail(`Las boletas suman ${money(deposited)} y el cuadre pide ${money(Math.max(0, pending.toDeposit))}. No se deposita más de lo que hay.`)
+  }
+  const gap = round2(pending.toDeposit - deposited)
+  const note = input.note.trim()
+  if (gap !== 0 && !note) return fail(`Quedan ${money(gap)} sin depositar. Anota por qué para guardar el cuadre.`)
+  const id = newId()
+  const now = new Date().toISOString()
+  const deposits: CashDeposit[] = slips.map((slip) => {
+    const account = (state.settings.bankAccounts ?? []).find((item) => item.id === slip.accountId)!
+    return {
+      id: newId(),
+      date: isoDate(),
+      amount: slip.amount,
+      bank: account.bank,
+      reference: slip.reference,
+      note: `Cuadre del ${pending.from} al ${pending.to}`,
+      userId: input.userId,
+      at: now,
+      accountId: account.id,
+      settlementId: id,
+      ...(slip.photo ? { photo: slip.photo } : {}),
+    }
+  })
+  const settlement: DepositSettlement = {
+    id,
+    number: (state.settlements ?? []).reduce((max, item) => Math.max(max, item.number), 0) + 1,
+    from: pending.from,
+    to: pending.to,
+    days: pending.days,
+    toDeposit: pending.toDeposit,
+    deposited,
+    gap,
+    depositIds: deposits.map((item) => item.id),
+    note,
+    by: input.userId,
+    at: now,
+  }
+  return {
+    ok: true,
+    value: settlement,
+    patch: { settlements: [settlement, ...(state.settlements ?? [])], deposits: [...deposits, ...(state.deposits ?? [])] },
+  }
+}
+
+/** Reglas del servidor para un cuadre nuevo: se recalcula con los movimientos y debe dar lo mismo. */
+function settlementProblem(user: Pick<User, 'id'>, after: AppState, item: DepositSettlement): string | null {
+  const without: AppState = {
+    ...after,
+    settlements: (after.settlements ?? []).filter((entry) => entry.id !== item.id),
+    deposits: (after.deposits ?? []).filter((entry) => entry.settlementId !== item.id),
+  }
+  if (item.by !== user.id) return 'El cuadre queda a nombre de quien lo guarda.'
+  if (!item.to || item.to > isoDate()) return 'No se puede cuadrar un día que todavía no llega.'
+  if (!Array.isArray(item.days) || !Array.isArray(item.depositIds)) return 'El cuadre no es válido.'
+  const basis = pendingSettlement(without, item.to)
+  if (basis.open.length) return 'Un cuadre solo junta días con corte cerrado.'
+  if (item.from !== basis.from) return 'El cuadre no empieza donde terminó el anterior.'
+  if (round2(item.toDeposit) !== basis.toDeposit) return 'El total a depositar no coincide con los cobros de esos días.'
+  const wanted = stampSettlement({ ...item, days: basis.days, toDeposit: basis.toDeposit })
+  if (stampSettlement(item) !== wanted) return 'El detalle por día del cuadre no coincide con la caja.'
+  const linked = (after.deposits ?? []).filter((entry) => entry.settlementId === item.id)
+  if (linked.length === 0 || linked.length !== item.depositIds.length || linked.some((entry) => !item.depositIds.includes(entry.id))) return 'Las boletas del cuadre no coinciden.'
+  for (const deposit of linked) {
+    if (!(round2(deposit.amount) > 0) || !deposit.reference?.trim()) return 'Cada boleta del cuadre lleva monto y número.'
+    if (!(after.settings.bankAccounts ?? []).some((account) => account.id === deposit.accountId)) return 'La cuenta de una boleta del cuadre no es válida.'
+  }
+  const total = round2(linked.reduce((sum, entry) => sum + entry.amount, 0))
+  if (total !== round2(item.deposited)) return 'Lo depositado no coincide con las boletas.'
+  if (total > Math.max(0, basis.toDeposit)) return 'Las boletas suman más de lo que hay por depositar.'
+  if (round2(item.gap) !== round2(basis.toDeposit - total)) return 'La diferencia del cuadre no coincide.'
+  if (round2(item.gap) !== 0 && !String(item.note ?? '').trim()) return 'Un cuadre con diferencia lleva el motivo.'
+  if (item.number !== (without.settlements ?? []).reduce((max, entry) => Math.max(max, entry.number), 0) + 1) return 'El número del cuadre no es el que sigue.'
+  return null
 }
 
 /** Forma de pago de una compra de trabajador que se cobra en la siguiente planilla (legado). */
@@ -2370,5 +2640,299 @@ export function attendanceOf(records: Attendance[] | undefined, userId: string, 
     hours: round2(mine.reduce((sum, item) => sum + shiftHours(item), 0)),
     open: mine.filter((item) => !item.outAt && item.date < today).length,
     records: mine.sort((a, b) => b.inAt.localeCompare(a.inAt)),
+  }
+}
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const AUTH_AMOUNT_CAP = 1_000_000
+
+export type ExpenseAuthDraft = {
+  concept: string
+  amount: number
+  category: string
+  area: ExpenseArea
+  by?: string
+}
+
+export type ExpenseReport = {
+  code: string
+  amount: number
+  concept: string
+  notes?: string
+  date: string
+  method: string
+  by?: string
+}
+
+/** Deja el código en mayúsculas y sin espacios para compararlo. */
+export function normalizeExpenseCode(value: string) {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+export function makeExpenseCode(taken: Iterable<string>, random: () => number = Math.random) {
+  const used = new Set([...taken].map((item) => normalizeExpenseCode(item)))
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    let code = ''
+    for (let index = 0; index < 4; index += 1) code += CODE_CHARS[Math.floor(random() * CODE_CHARS.length)] ?? 'A'
+    if (!used.has(code)) return code
+  }
+  return `A${Date.now().toString(36).toUpperCase().slice(-3)}`
+}
+
+export function findExpenseAuth(state: AppState, code: string) {
+  const key = normalizeExpenseCode(code)
+  if (!key) return undefined
+  return (state.expenseAuths ?? []).find((item) => item.code === key)
+}
+
+function validCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const parsed = new Date(year, month - 1, day)
+  return parsed.getFullYear() === year && parsed.getMonth() === month - 1 && parsed.getDate() === day
+}
+
+function notesWithCode(code: string, notes: string) {
+  const clean = notes.trim().slice(0, 240)
+  if (clean.toUpperCase().includes(code)) return clean
+  return clean ? `Código ${code}. ${clean}` : `Código ${code}`
+}
+
+function expenseReportError(state: AppState, auth: ExpenseAuth, input: { amount: number; concept: unknown; date: unknown; method: unknown }) {
+  if (auth.status === 'anulado') return 'Esa autorización se anuló.'
+  if (auth.status === 'usado') return 'Ese código ya se usó.'
+  const concept = typeof input.concept === 'string' ? input.concept.trim() : ''
+  if (!concept) return 'Escribe qué se compró.'
+  if (concept.length > 160) return 'El concepto es demasiado largo.'
+  if (!Number.isFinite(input.amount) || input.amount <= 0) return 'El monto tiene que ser mayor a cero.'
+  if (round2(input.amount) > round2(auth.amount)) return `El monto no puede pasar de ${money(auth.amount)}, que es lo autorizado.`
+  const date = typeof input.date === 'string' ? input.date : ''
+  if (!validCalendarDate(date)) return 'La fecha no es válida.'
+  if (date > isoDate()) return 'La fecha no puede ser futura.'
+  const method = typeof input.method === 'string' ? input.method : ''
+  if (!(EXPENSE_METHODS as readonly string[]).includes(method)) return 'Elige el medio de pago.'
+  if (closedOn(state, date)) return 'La caja de ese día ya se cerró.'
+  return pettyShort(state.movements, method, round2(input.amount))
+}
+
+function movementFromReport(state: AppState, auth: ExpenseAuth, proposed: Movement): Movement {
+  const amount = round2(proposed.amount)
+  let document = proposed.document?.trim() || nextDocument(state, 'egreso')
+  if (state.movements.some((item) => item.id !== proposed.id && item.document === document)) document = nextDocument(state, 'egreso')
+  return {
+    id: proposed.id,
+    type: 'egreso',
+    date: proposed.date,
+    concept: proposed.concept.trim(),
+    amount,
+    method: proposed.method,
+    notes: notesWithCode(auth.code, proposed.notes ?? ''),
+    document,
+    category: auth.category,
+    area: auth.area,
+    expenseAuthId: auth.id,
+  }
+}
+
+function cleanIssued(item: ExpenseAuth, taken: Set<string>): ExpenseAuth | null {
+  const code = normalizeExpenseCode(typeof item.code === 'string' ? item.code : '')
+  const concept = typeof item.concept === 'string' ? item.concept.trim() : ''
+  const amount = round2(item.amount)
+  if (!item.id || code.length < 4 || code.length > 8) return null
+  if (!concept || concept.length > 160) return null
+  if (!Number.isFinite(amount) || amount <= 0 || amount > AUTH_AMOUNT_CAP) return null
+  if (!(EXPENSE_CATEGORIES as readonly string[]).includes(item.category)) return null
+  if (!EXPENSE_AREAS.some((area) => area.id === item.area)) return null
+  if (item.status !== 'pendiente') return null
+  if (taken.has(code)) return null
+  return {
+    id: item.id,
+    code,
+    concept,
+    amount,
+    category: item.category,
+    area: item.area,
+    createdBy: typeof item.createdBy === 'string' ? item.createdBy : undefined,
+    createdAt: typeof item.createdAt === 'string' && item.createdAt.length > 0 && item.createdAt.length <= 40 ? item.createdAt : new Date().toISOString(),
+    status: 'pendiente',
+  }
+}
+
+/** Monica autoriza un gasto y recibe un código para dárselo a quien lo va a comprar. */
+export function issueExpenseAuth(state: AppState, input: ExpenseAuthDraft, random: () => number = Math.random): Op<ExpenseAuth> {
+  const concept = input.concept.trim()
+  if (!concept) return fail('Escribe para qué es el gasto.')
+  if (concept.length > 160) return fail('El concepto es demasiado largo.')
+  const amount = round2(input.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return fail('El monto autorizado tiene que ser mayor a cero.')
+  if (amount > AUTH_AMOUNT_CAP) return fail('El monto autorizado es demasiado alto.')
+  if (!(EXPENSE_CATEGORIES as readonly string[]).includes(input.category)) return fail('Elige la categoría.')
+  if (!EXPENSE_AREAS.some((area) => area.id === input.area)) return fail('Elige el rubro.')
+  const next: ExpenseAuth = {
+    id: newId(),
+    code: makeExpenseCode((state.expenseAuths ?? []).map((item) => item.code), random),
+    concept,
+    amount,
+    category: input.category,
+    area: input.area,
+    createdBy: input.by,
+    createdAt: new Date().toISOString(),
+    status: 'pendiente',
+  }
+  return { ok: true, value: next, patch: { expenseAuths: [next, ...(state.expenseAuths ?? [])] } }
+}
+
+export function cancelExpenseAuth(state: AppState, id: string): Op<ExpenseAuth> {
+  const current = (state.expenseAuths ?? []).find((item) => item.id === id)
+  if (!current) return fail('No encontramos esa autorización.')
+  if (current.status === 'usado') return fail('Ese código ya se usó y no se puede anular.')
+  if (current.status === 'anulado') return fail('Esa autorización ya está anulada.')
+  const next: ExpenseAuth = { ...current, status: 'anulado' }
+  return { ok: true, value: next, patch: { expenseAuths: (state.expenseAuths ?? []).map((item) => (item.id === id ? next : item)) } }
+}
+
+/** Quien tiene el código reporta el gasto real. No hace falta el permiso de Gastos: el código es la autorización. */
+export function reportExpenseAuth(state: AppState, input: ExpenseReport): Op<{ auth: ExpenseAuth; movement: Movement }> {
+  const key = normalizeExpenseCode(input.code)
+  if (!key) return fail('Escribe el código que te dieron.')
+  const auth = findExpenseAuth(state, key)
+  if (!auth) return fail('Ese código no está. Confírmalo con quien autorizó el gasto.')
+  const problem = expenseReportError(state, auth, input)
+  if (problem) return fail(problem)
+  const movement = movementFromReport(state, auth, {
+    id: newId(),
+    type: 'egreso',
+    date: input.date,
+    concept: input.concept,
+    amount: input.amount,
+    method: input.method,
+    notes: input.notes ?? '',
+    document: nextDocument(state, 'egreso'),
+  })
+  const next: ExpenseAuth = {
+    ...auth,
+    status: 'usado',
+    movementId: movement.id,
+    usedBy: input.by,
+    usedAt: new Date().toISOString(),
+    reportedAmount: movement.amount,
+  }
+  return {
+    ok: true,
+    value: { auth: next, movement },
+    patch: {
+      movements: [movement, ...state.movements],
+      expenseAuths: (state.expenseAuths ?? []).map((item) => (item.id === auth.id ? next : item)),
+    },
+  }
+}
+
+function dropUnauthorizedExpenses(guarded: Movement[], current: Movement[], keepId?: string) {
+  const known = new Set(current.map((item) => item.id))
+  return guarded.filter((item) => known.has(item.id) || item.id === keepId || item.type !== 'egreso')
+}
+
+function settleManaged(current: AppState, guarded: Movement[], incomingAuths: ExpenseAuth[] | undefined, userId?: string) {
+  const before = current.expenseAuths ?? []
+  if (!incomingAuths) return { movements: guarded, expenseAuths: before }
+  const prior = new Map(before.map((item) => [item.id, item]))
+  const taken = new Set(before.map((item) => item.code))
+  const movements = [...guarded]
+  const result: ExpenseAuth[] = []
+  const seen = new Set<string>()
+  const known = new Set(current.movements.map((item) => item.id))
+
+  for (const item of incomingAuths) {
+    if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue
+    seen.add(item.id)
+    const prev = prior.get(item.id)
+    if (!prev) {
+      const clean = cleanIssued(item, taken)
+      if (!clean) continue
+      taken.add(clean.code)
+      result.push(clean)
+      continue
+    }
+    if (prev.status !== 'pendiente') {
+      result.push(prev)
+      continue
+    }
+    if (item.status === 'anulado') {
+      result.push({ ...prev, status: 'anulado' })
+      continue
+    }
+    if (item.status === 'usado') {
+      const proposed = movements.find((move) => move.expenseAuthId === prev.id && move.type === 'egreso')
+      if (!proposed?.id || expenseReportError(current, prev, proposed)) {
+        if (proposed?.id && !known.has(proposed.id)) {
+          const index = movements.findIndex((move) => move.id === proposed.id)
+          if (index >= 0) movements.splice(index, 1)
+        }
+        result.push(prev)
+        continue
+      }
+      const clean = movementFromReport(current, prev, proposed)
+      const index = movements.findIndex((move) => move.id === clean.id)
+      if (index >= 0) movements[index] = clean
+      else movements.unshift(clean)
+      result.push({
+        ...prev,
+        status: 'usado',
+        movementId: clean.id,
+        usedBy: userId,
+        usedAt: new Date().toISOString(),
+        reportedAmount: clean.amount,
+      })
+      continue
+    }
+    result.push(prev)
+  }
+  for (const prev of before) if (!seen.has(prev.id)) result.push(prev)
+  const accepted = new Set(result.flatMap((item) => (item.movementId ? [item.movementId] : [])))
+  return {
+    movements: movements.filter((item) => known.has(item.id) || !item.expenseAuthId || accepted.has(item.id)),
+    expenseAuths: result,
+  }
+}
+
+/**
+ * Quien lleva gastos puede crear y anular códigos. Los demás solo pueden reportar un gasto
+ * si el código sigue pendiente y el monto no pasa del tope. Cualquier otro egreso se descarta.
+ */
+export function settleExpenseAuths(input: {
+  canManage: boolean
+  /** Puede registrar gastos diarios desde el corte aunque no maneje gastos. */
+  canDaily?: boolean
+  userId?: string
+  current: AppState
+  guardedMovements: Movement[]
+  incomingMovements: Movement[]
+  incomingAuths: ExpenseAuth[] | undefined
+}) {
+  if (input.canManage) return settleManaged(input.current, input.guardedMovements, input.incomingAuths, input.userId)
+  const before = input.current.expenseAuths ?? []
+  const daily = input.canDaily ? acceptDailyExpenses(input.current, input.incomingMovements) : []
+  const dailyIds = new Set(daily.map((item) => item.id))
+  const stripped = [...daily, ...dropUnauthorizedExpenses(input.guardedMovements, input.current.movements).filter((item) => !dailyIds.has(item.id))]
+  if (!input.incomingAuths) return { movements: stripped, expenseAuths: before }
+  const prior = new Map(before.map((item) => [item.id, item]))
+  const flips = input.incomingAuths.filter((item) => prior.get(item.id)?.status === 'pendiente' && item.status === 'usado')
+  if (flips.length !== 1) return { movements: stripped, expenseAuths: before }
+  const auth = prior.get(flips[0].id)!
+  const known = new Set(input.current.movements.map((item) => item.id))
+  const fresh = input.incomingMovements.filter((item) => item && !known.has(item.id) && item.expenseAuthId === auth.id && item.type === 'egreso')
+  if (fresh.length !== 1 || !fresh[0].id || expenseReportError(input.current, auth, fresh[0])) return { movements: stripped, expenseAuths: before }
+  const clean = movementFromReport(input.current, auth, fresh[0])
+  const next: ExpenseAuth = {
+    ...auth,
+    status: 'usado',
+    movementId: clean.id,
+    usedBy: input.userId,
+    usedAt: new Date().toISOString(),
+    reportedAmount: clean.amount,
+  }
+  return {
+    movements: [clean, ...stripped.filter((item) => item.id !== clean.id)],
+    expenseAuths: before.map((item) => (item.id === auth.id ? next : item)),
   }
 }

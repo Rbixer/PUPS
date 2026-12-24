@@ -16,6 +16,10 @@ export type WaConfig = {
   verifyToken: string
   appSecret: string
   template: string
+  /** Idioma con el que se aprobó la plantilla en Meta, por ejemplo es_MX. */
+  templateLang?: string
+  /** Cuántas variables lleva el cuerpo de la plantilla. Si no se indica, se manda una como antes. */
+  templateVars?: number
   /** Si la firma de Meta no coincide, acepta avisos que vengan de sus redes y traigan el número de la tienda. */
   trustMetaNetwork?: boolean
 }
@@ -33,6 +37,8 @@ export function loadWaConfig(env: NodeJS.ProcessEnv = process.env): WaConfig | n
     verifyToken,
     appSecret,
     template: env.WA_TEMPLATE?.trim() || RESERVA_TEMPLATE,
+    templateLang: env.WA_TEMPLATE_LANG?.trim() || 'es',
+    templateVars: /^\d+$/.test(env.WA_TEMPLATE_VARS?.trim() ?? '') ? Number(env.WA_TEMPLATE_VARS?.trim()) : undefined,
     trustMetaNetwork: env.WA_TRUST_META_NETWORK?.trim() === '1',
   }
 }
@@ -238,16 +244,17 @@ export async function sendText(
 export async function sendTemplate(
   config: WaConfig,
   to: string,
-  params: string[],
+  allParams: string[],
   graph: GraphClient = createGraphClient(config),
 ) {
+  const params = config.templateVars === undefined ? allParams : allParams.slice(0, config.templateVars)
   const data = await graph(`/${config.phoneNumberId}/messages`, {
     messaging_product: 'whatsapp',
     to: phoneKey(to),
     type: 'template',
     template: {
       name: config.template,
-      language: { code: 'es' },
+      language: { code: config.templateLang || 'es' },
       components: params.length
         ? [
             {

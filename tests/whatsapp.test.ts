@@ -240,6 +240,11 @@ describe('whatsapp cloud', () => {
     )
     expect(forced.result).toMatchObject({ ok: true, mode: 'template' })
     expect(calls.at(-1)).toMatchObject({ type: 'template', template: { name: 'reserva_nueva' } })
+
+    const own = { ...config, template: 'pups', templateLang: 'es_MX', templateVars: 0 }
+    const hello = await dispatchOutbound(own, seed, { phone: '50255557777', body: 'Hola', allowTemplate: true }, graph)
+    expect(hello.result).toMatchObject({ ok: true, mode: 'template' })
+    expect(calls.at(-1)).toMatchObject({ type: 'template', template: { name: 'pups', language: { code: 'es_MX' }, components: [] } })
   })
 
   it('entiende fotos, notas de voz, documentos, ubicación, contactos y reacciones', () => {

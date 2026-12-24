@@ -458,3 +458,62 @@
 }
 .ticket td:last-child { white-space: nowrap; text-align: right; }
 .slip-thumb > span { display: inline-block; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line-soft); font-size: 0.8rem; font-weight: 600; }
+
+/* Corte diario: la hoja que se entrega al administrador. */
+.tab-title { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+.cut-amount { width: 96px; text-align: right; }
+.cut-sheet { --cut-navy: var(--navy, #123376); --cut-deep: var(--navy-deep, #0b1f4d); --cut-aqua: var(--aqua, #5ce1e6); max-width: 760px; width: 100%; margin: 0 auto; border: 1px solid var(--line); border-radius: 18px; background: #fff; color: #17191d; overflow: hidden; box-shadow: 0 10px 30px rgba(18, 51, 118, 0.1); }
+.cut-mast { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 22px 26px; background: var(--cut-navy); color: #fff; border-bottom: 4px solid var(--cut-aqua); }
+.cut-mast img { width: 84px; height: 84px; object-fit: contain; padding: 4px; border-radius: 16px; background: #fff; }
+.cut-mast p { margin: 0; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--cut-aqua); }
+.cut-mast h3 { margin: 2px 0; font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
+.cut-mast span { font-size: 0.9rem; opacity: 0.92; }
+.cut-mast-side { display: grid; gap: 4px; text-align: right; }
+.cut-mast-side strong { font-size: 1rem; }
+.cut-mast-side span { font-size: 0.78rem; font-weight: 700; color: var(--cut-aqua); }
+.cut-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 22px 26px 0; padding: 18px 22px; border-radius: 14px; border-left: 6px solid var(--cut-aqua); background: var(--cut-deep); color: #fff; }
+.cut-hero span { display: block; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cut-aqua); }
+.cut-hero small { display: block; margin-top: 4px; font-size: 0.78rem; color: #c9d3ea; }
+.cut-hero strong { font-size: 2.1rem; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cut-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 26px 0; }
+.cut-tiles div { display: grid; justify-items: center; gap: 2px; padding: 12px 6px; border-radius: 12px; background: #f2f6fb; border-top: 3px solid var(--cut-navy); }
+.cut-tiles div:nth-child(even) { border-top-color: #0b7c84; }
+.cut-tiles strong { font-size: 1.7rem; font-weight: 800; color: var(--cut-navy); line-height: 1.1; }
+.cut-tiles span { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5c6168; }
+.cut-table { width: calc(100% - 52px); margin: 20px 26px 0; border-collapse: collapse; border: 1px solid #c5d0e4; border-radius: 10px; overflow: hidden; font-variant-numeric: tabular-nums; }
+.cut-table th { padding: 8px 12px; text-align: left; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5c6168; border-bottom: 1px solid #c5d0e4; }
+.cut-table th:last-child, .cut-table td:last-child { text-align: right; white-space: nowrap; }
+.cut-table td { padding: 10px 12px; font-size: 0.95rem; }
+.cut-table tbody tr:nth-child(odd) { background: #f7f9fc; }
+.cut-table .cut-strong { background: #dce6f5; font-weight: 800; }
+.cut-table .cut-bad td:last-child { color: #b3261e; }
+.cut-table .cut-final { background: var(--cut-navy); color: #fff; font-weight: 800; font-size: 1.02rem; }
+.cut-expenses { margin: 18px 26px 0; }
+.cut-expenses h4 { margin: 0 0 6px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5c6168; }
+.cut-expenses ul { margin: 0; padding: 0; list-style: none; }
+.cut-expenses li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 4px; border-bottom: 1px solid #dde4f0; font-size: 0.9rem; }
+.cut-expenses li em { color: #5c6168; font-style: normal; }
+.cut-expenses p { margin: 6px 4px 0; font-size: 0.88rem; color: #5c6168; }
+.cut-sign { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; margin: 38px 26px 0; padding-bottom: 28px; text-align: center; }
+.cut-sign div { display: grid; gap: 4px; }
+.cut-line { min-height: 1.3em; padding-bottom: 4px; border-bottom: 1px solid #17191d; font-weight: 700; font-size: 0.92rem; }
+.cut-sign small { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #5c6168; }
+@media (max-width: 720px) {
+  .cut-mast { grid-template-columns: 56px minmax(0, 1fr); padding: 16px; gap: 12px; }
+  .cut-mast img { width: 56px; height: 56px; border-radius: 12px; }
+  .cut-mast h3 { font-size: 1.5rem; }
+  .cut-mast-side { grid-column: 1 / -1; grid-auto-flow: column; justify-content: space-between; text-align: left; }
+  .cut-hero { margin: 16px 16px 0; padding: 14px 16px; flex-direction: column; align-items: flex-start; }
+  .cut-hero strong { font-size: 1.8rem; }
+  .cut-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 16px 0; }
+  .cut-table { width: calc(100% - 32px); margin: 16px 16px 0; }
+  .cut-expenses, .cut-sign { margin-left: 16px; margin-right: 16px; }
+  .cut-sign { gap: 20px; }
+}
+@page { size: letter; margin: 10mm; }
+@media print {
+  body.cut-print * { visibility: hidden; }
+  body.cut-print .cut-sheet, body.cut-print .cut-sheet * { visibility: visible; }
+  body.cut-print .cut-sheet { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; border: 0; border-radius: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-inside: avoid; }
+  body.cut-print .no-print { display: none !important; }
+}

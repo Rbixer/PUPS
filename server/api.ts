@@ -5,7 +5,20 @@ import path from 'node:path'
 import { allows, allowsAny, settingAllowed } from '../src/access'
 import { BOOKABLE_SERVICES } from '../src/catalog'
 import { isoDate, longDate, MEDIA_LABEL, newId, normalizePhone, publicSiteContent } from '../src/format'
-import { auditIncoming, closedOn, nextFolio, placeOrder, withCounters } from '../src/ops'
+import { auditIncoming, closedOn, nextFolio, placeOrder, settleExpenseAuths, voidSale, withCounters } from '../src/ops'
+import {
+  cancelDocument,
+  certifyDocument,
+  cleanFelEmitter,
+  emitterReady,
+  felStatus,
+  loadFelConfig,
+  lookupNit,
+  movementDocument,
+  saleDocument,
+  stampMovement,
+  stampSale,
+} from './fel'
 import { createSeed, DATA_VERSION } from '../src/seed'
 import { visibleCatalog } from '../src/shop'
 import type { Appointment, AppState, Attendance, Lead, Movement, Permission, User } from '../src/types'
@@ -66,8 +79,10 @@ const GUARDED: [keyof AppState, Permission[]][] = [
   ['purchases', ['compras']],
   ['suppliers', ['compras']],
   ['fixedCosts', ['gastos']],
+  ['dailyExpenses', ['gastos']],
   ['cashCloses', ['corte']],
   ['deposits', ['corte', 'corte_depositos']],
+  ['settlements', ['corte', 'corte_depositos']],
   ['tasks', ['tareas']],
   ['conversations', ['whatsapp', 'whatsapp_enviar']],
   ['controlRows', ['control_editar']],
@@ -265,12 +280,29 @@ function byId<T extends Keyed>(items: T[] | undefined) {
   return new Map((items ?? []).map((item) => [item.id, item]))
 }
 
+/** El sello FEL solo lo escribe el servidor. El panel no puede inventarlo ni borrarlo. */
+function keepFel<T extends { id: string; fel?: import('../src/types').FelStamp }>(current: T[], incoming: T[]) {
+  const before = byId(current)
+  return incoming.map((item) => {
+    const previous = before.get(item.id)
+    if (!previous) {
+      const { fel: _fel, ...rest } = item
+      return rest as T
+    }
+    return { ...item, fel: previous.fel }
+  })
+}
+
+function keepMovementFel(current: Movement[], incoming: Movement[]) {
+  return keepFel(current, incoming)
+}
+
 /** Revisa que cada colección tenga la forma esperada antes de guardarla. */
 function validShape(incoming: AppState) {
   if (incoming.version !== DATA_VERSION) return false
   if (!Array.isArray(incoming.users) || !Array.isArray(incoming.appointments) || !Array.isArray(incoming.movements)) return false
   if (!incoming.settings || typeof incoming.settings !== 'object' || Array.isArray(incoming.settings)) return false
-  for (const key of [...LISTS, 'users'] as (keyof AppState)[]) {
+  for (const key of [...LISTS, 'users', 'expenseAuths'] as (keyof AppState)[]) {
     const value = incoming[key]
     if (value === undefined) continue
     if (!Array.isArray(value)) return false
@@ -547,7 +579,11 @@ export function createApi(dataDir = path.resolve('data')) {
     for (const key of new Set([...Object.keys(current.settings), ...Object.keys(proposed)])) {
       if (!settingAllowed(user, key)) continue
       if (proposed[key] === undefined) delete settings[key]
-      else settings[key] = proposed[key]
+      else if (key === 'fel') {
+        const emitter = cleanFelEmitter(proposed[key] as Record<string, string>)
+        if (!emitter) throw new HttpError(400, 'Los datos fiscales del emisor no son válidos.')
+        settings[key] = emitter
+      } else settings[key] = proposed[key]
     }
     const merged: AppState = { ...incoming, users, settings: settings as AppState['settings'], sessionUserId: null }
     for (const [key, permissions] of GUARDED) {
@@ -559,6 +595,17 @@ export function createApi(dataDir = path.resolve('data')) {
       merged.movements = limitCashier(current, merged.movements)
     }
     merged.movements = lockClosedDays(current, merged.movements)
+    const settled = settleExpenseAuths({
+      canManage: allows(user, 'gastos'),
+      canDaily: allows(user, 'corte'),
+      userId: user.id,
+      current,
+      guardedMovements: merged.movements,
+      incomingMovements: incoming.movements,
+      incomingAuths: Array.isArray(incoming.expenseAuths) ? incoming.expenseAuths : undefined,
+    })
+    merged.expenseAuths = settled.expenseAuths
+    merged.movements = lockClosedDays(current, settled.movements)
     if (!allows(user, 'asistencia_equipo')) merged.attendance = limitAttendance(user, current, incoming.attendance)
     if (!allows(user, 'costos')) {
       const before = byId(current.appointments)
@@ -594,6 +641,10 @@ export function createApi(dataDir = path.resolve('data')) {
         merged.stockMoves = current.stockMoves
       }
     }
+    merged.sales = keepFel(current.sales ?? [], merged.sales ?? [])
+    merged.movements = keepMovementFel(current.movements, merged.movements)
+    const certified = (current.sales ?? []).find((sale) => sale.fel?.status === 'certificada' && (merged.sales ?? []).some((item) => item.id === sale.id && item.status === 'anulada') && sale.status !== 'anulada')
+    if (certified) throw new HttpError(400, 'Esa venta tiene factura electrónica. Anúlala desde el historial para avisar al certificador.')
     const problem = auditIncoming(user, current, merged, { canReplaceHistory: allows(user, 'respaldo') })
     if (problem) throw new HttpError(400, problem)
     return merged
@@ -834,7 +885,7 @@ export function createApi(dataDir = path.resolve('data')) {
     const saved = commit(withMedia, current)
     const view = viewFor(user, saved)
     const sent = body.state
-    const adjusted = changed || [...LISTS, 'users', 'settings'].some((key) => !same(view[key as keyof AppState], key === 'users' ? strip(sent).users : sent[key as keyof AppState]))
+    const adjusted = changed || [...LISTS, 'users', 'settings', 'expenseAuths'].some((key) => !same(view[key as keyof AppState], key === 'users' ? strip(sent).users : sent[key as keyof AppState]))
     send(response, 200, adjusted ? { revision: saved.revision, state: view } : { revision: saved.revision })
   }
 
@@ -1041,6 +1092,82 @@ export function createApi(dataDir = path.resolve('data')) {
       })
       if (!sent.ok) throw new HttpError(400, sent.error)
       return send(response, 200, { mode: sent.mode, state: viewFor(user, readState()) })
+    }
+    if (at === '/api/fel/status' && method === 'GET') {
+      const { state } = requireUser(request)
+      return send(response, 200, felStatus(loadFelConfig(), state.settings.fel))
+    }
+    if (at === '/api/fel/nit' && method === 'POST') {
+      const { user } = requireUser(request)
+      if (!allows(user, 'caja') && !allows(user, 'citas_cobrar') && !allows(user, 'pedidos_cobrar')) throw new HttpError(403, 'No tienes permiso para consultar un NIT.')
+      const config = loadFelConfig()
+      if (!config) throw new HttpError(503, 'La factura electrónica todavía no tiene llaves en el servidor.')
+      const body = await readJsonBody<{ nit?: string }>(request, 2000)
+      const nit = typeof body.nit === 'string' ? body.nit : ''
+      if (!nit.trim()) throw new HttpError(400, 'Escribe el NIT.')
+      const found = await lookupNit(config, nit)
+      if (!found.ok) throw new HttpError(404, found.error)
+      return send(response, 200, { name: found.name })
+    }
+    if (at === '/api/fel/certify' && method === 'POST') {
+      const { user, state: current } = requireUser(request)
+      if (!allows(user, 'caja') && !allows(user, 'citas_cobrar') && !allows(user, 'pedidos_cobrar') && !allows(user, 'movimientos')) {
+        throw new HttpError(403, 'No tienes permiso para emitir una factura.')
+      }
+      const config = loadFelConfig()
+      if (!config) throw new HttpError(503, 'La factura electrónica todavía no tiene llaves en el servidor.')
+      const emitter = current.settings.fel
+      if (!emitterReady(emitter)) throw new HttpError(400, 'Faltan los datos fiscales del emisor. Complétalos en Usuarios.')
+      const body = await readJsonBody<{ saleId?: string; movementId?: string }>(request, 2000)
+      if (body.saleId) {
+        const sale = (current.sales ?? []).find((item) => item.id === body.saleId)
+        if (!sale || sale.status !== 'pagada') throw new HttpError(404, 'Esa venta no está cobrada.')
+        if (!sale.invoiced) throw new HttpError(400, 'Esa venta no se marcó con factura.')
+        if (sale.fel?.status === 'certificada') return send(response, 200, { fel: sale.fel, state: viewFor(user, current) })
+        const stamp = await certifyDocument(config, emitter, saleDocument(sale))
+        const saved = commit(stampSale(current, sale.id, stamp), current)
+        if (stamp.status !== 'certificada') throw new HttpError(400, stamp.error || 'INFILE no certificó la factura.')
+        return send(response, 200, { fel: stamp, state: viewFor(user, saved) })
+      }
+      const movement = current.movements.find((item) => item.id === body.movementId)
+      if (!movement || movement.type !== 'ingreso' || movement.reverses) throw new HttpError(404, 'Ese cobro no existe.')
+      if (!movement.invoiced) throw new HttpError(400, 'Ese cobro no se marcó con factura.')
+      if (movement.saleId) throw new HttpError(400, 'Ese cobro pertenece a una venta. Certifica la venta.')
+      if (movement.fel?.status === 'certificada') return send(response, 200, { fel: movement.fel, state: viewFor(user, current) })
+      const appointment = movement.folio ? current.appointments.find((item) => item.folio === movement.folio) : undefined
+      const stamp = await certifyDocument(config, emitter, movementDocument(movement, appointment))
+      const saved = commit(stampMovement(current, movement.id, stamp), current)
+      if (stamp.status !== 'certificada') throw new HttpError(400, stamp.error || 'INFILE no certificó la factura.')
+      return send(response, 200, { fel: stamp, state: viewFor(user, saved) })
+    }
+    if (at === '/api/fel/anular' && method === 'POST') {
+      const { user, state: current } = requireUser(request)
+      if (!allows(user, 'anular')) throw new HttpError(403, 'No tienes permiso para anular.')
+      const body = await readJsonBody<{ saleId?: string; reason?: string }>(request, 2000)
+      const sale = (current.sales ?? []).find((item) => item.id === body.saleId)
+      if (!sale) throw new HttpError(404, 'Esa venta no existe.')
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+      if (sale.fel?.status === 'certificada') {
+        const config = loadFelConfig()
+        if (!config) throw new HttpError(503, 'La factura electrónica todavía no tiene llaves en el servidor.')
+        const emitter = current.settings.fel
+        if (!emitterReady(emitter) || !sale.fel.uuid) throw new HttpError(400, 'No se puede anular la factura electrónica: faltan datos del emisor.')
+        const cancelled = await cancelDocument(config, {
+          uuid: sale.fel.uuid,
+          nit: emitter.nit,
+          receptor: sale.nit ?? 'CF',
+          issuedAt: sale.at,
+          reason,
+          identifier: `anula-${sale.id}`,
+        })
+        if (!cancelled.ok) throw new HttpError(400, cancelled.error)
+      }
+      const result = voidSale(current, sale.id, reason)
+      if (!result.ok) throw new HttpError(400, result.error)
+      const next = { ...current, ...result.patch }
+      const stamped = sale.fel?.status === 'certificada' ? stampSale(next, sale.id, { ...sale.fel, status: 'anulada', cancelledAt: new Date().toISOString() }) : next
+      const saved = commit(stamped, current)
+      return send(response, 200, { state: viewFor(user, saved) })
     }
     send(response, 404, { error: 'No existe.' })
   }

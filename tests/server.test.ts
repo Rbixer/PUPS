@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApi, networkOf } from '../server/api'
-import { closeCash, recordSale } from '../src/ops'
+import { closeCash, createSettlement, recordSale } from '../src/ops'
 import { SERVICE_NAMES } from '../src/catalog'
 import { addDays, isoDate } from '../src/format'
 import type { AppState } from '../src/types'
@@ -377,6 +377,78 @@ describe('servidor', () => {
     expect((await response.text()).startsWith('%PDF-')).toBe(true)
   })
 
+  it('el gasto fijo diario lo registra quien solo tiene corte, con los datos de la plantilla y sin pasar del tope', async () => {
+    const admin = await login('admin')
+    const full = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const template = { id: 'dx', name: 'Almuerzo del personal', category: 'Otros gastos', amount: 50, method: 'Efectivo', active: true }
+    const users = full.users.map((user) =>
+      user.username === 'recepcion' ? { ...user, permissionsVersion: 3, permissions: ['citas', 'corte'] as AppState['users'][number]['permissions'] } : user,
+    )
+    expect((await call('PUT', '/api/state', { base: full.revision, state: { ...full, users, dailyExpenses: [template] } }, admin.token)).status).toBe(200)
+    const desk = await login('recepcion', 'NuevaClave2026')
+    const seen = (await call('GET', '/api/state', undefined, desk.token)).body as AppState
+    const entry = (id: string, amount: number, extra: object = {}) => ({ id, type: 'egreso' as const, date: isoDate(), concept: 'Otra cosa', amount, method: 'Efectivo', notes: '', document: '', category: 'Alquiler', dailyId: 'dx', ...extra })
+    const sent = {
+      ...seen,
+      movements: [entry('gd-ok', 40), entry('gd-over', 500, { dailyId: 'dx', date: isoDate() }), entry('gd-loose', 5, { dailyId: undefined }), ...seen.movements],
+      dailyExpenses: [{ ...template, amount: 9999 }],
+    }
+    expect((await call('PUT', '/api/state', { base: seen.revision, state: sent }, desk.token)).status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect(after.movements.find((item) => item.id === 'gd-ok')).toMatchObject({ amount: 40, concept: 'Almuerzo del personal · gasto diario', category: 'Otros gastos', dailyId: 'dx' })
+    expect(after.movements.some((item) => item.id === 'gd-over' || item.id === 'gd-loose')).toBe(false)
+    expect(after.dailyExpenses?.[0].amount).toBe(50)
+  })
+
+  it('el cuadre de depósito se guarda desde el servidor, se recalcula y no se puede borrar ni cambiar', async () => {
+    const admin = await login('admin')
+    let state = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const day = (date: string, amount: number, id: string) => ({ id, type: 'ingreso' as const, date, concept: 'Cobro', amount, method: 'Efectivo', notes: '', document: id, folio: 9000 + amount })
+    state = {
+      ...state,
+      deposits: [],
+      cashCloses: [],
+      settlements: [],
+      movements: [day('2026-01-05', 100, 'cd-1'), day('2026-01-06', 200, 'cd-2'), ...state.movements.filter((item) => item.date > '2026-01-06')],
+      settings: { ...state.settings, bankAccounts: [{ id: 'cta', name: 'Caja', bank: 'Industrial', number: '111', use: 'ambas', active: true }] },
+    }
+    for (const date of ['2026-01-05', '2026-01-06']) {
+      const closed = closeCash(state, {
+        date,
+        opening: 0,
+        counted: date === '2026-01-05' ? 100 : 200,
+        note: '',
+        userId: admin.userId,
+        slips: [
+          { kind: 'servicios', accountId: '', reference: '', amount: 0, reason: 'Se deposita con el cuadre' },
+          { kind: 'ventas', accountId: '', reference: '', amount: 0, reason: 'Se deposita con el cuadre' },
+        ],
+      })
+      if (!closed.ok) throw new Error(closed.error)
+      state = { ...state, ...closed.patch } as AppState
+    }
+    const fresh = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect((await call('PUT', '/api/state', { base: fresh.revision, state }, admin.token)).status).toBe(200)
+    const current = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const made = createSettlement(current, { to: '2026-01-06', slips: [{ accountId: 'cta', reference: 'B-77', amount: 300 }], note: '', userId: admin.userId })
+    if (!made.ok) throw new Error(made.error)
+    const withSettlement = { ...current, ...made.patch } as AppState
+    const saved = await call('PUT', '/api/state', { base: current.revision, state: withSettlement }, admin.token)
+    expect(saved.status).toBe(200)
+    const stored = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect(stored.settlements).toHaveLength(1)
+    expect(stored.settlements?.[0]).toMatchObject({ number: 1, from: '2026-01-05', to: '2026-01-06', toDeposit: 300, deposited: 300, gap: 0 })
+    const forged = { ...stored, settlements: [{ ...stored.settlements![0], toDeposit: 999, gap: 699 }] }
+    expect((await call('PUT', '/api/state', { base: stored.revision, state: forged }, admin.token)).status).toBe(400)
+    // Quien no tiene el permiso de respaldo no puede quitar el cuadre ni sus boletas.
+    const desk = await login('recepcion', 'NuevaClave2026')
+    const seen = (await call('GET', '/api/state', undefined, desk.token)).body as AppState
+    expect(seen.settlements).toHaveLength(1)
+    expect((await call('PUT', '/api/state', { base: seen.revision, state: { ...seen, settlements: [] } }, desk.token)).status).toBe(400)
+    expect((await call('PUT', '/api/state', { base: seen.revision, state: { ...seen, deposits: [] } }, desk.token)).status).toBe(400)
+    expect(((await call('GET', '/api/state', undefined, admin.token)).body as AppState).settlements).toHaveLength(1)
+  })
+
   it('la reserva pública rechaza horas pasadas y horarios con 3 citas', async () => {
     const booking = { clientName: 'Ana', phone: '55550000', petName: 'Toby', service: SERVICE_NAMES[0], date: addDays(isoDate(), 2), time: '10:00' }
     expect((await call('POST', '/api/public/booking', { ...booking, date: addDays(isoDate(), -1) })).status).toBe(400)
@@ -589,6 +661,44 @@ describe('servidor', () => {
     }
   })
 
+  it('la factura electrónica no se certifica sin llaves y el panel no puede inventar el sello', async () => {
+    const admin = await login('admin')
+    expect((await call('GET', '/api/fel/status')).status).toBe(401)
+    const status = await call('GET', '/api/fel/status', undefined, admin.token)
+    expect(status.status).toBe(200)
+    expect(status.body).toEqual({ configured: false, emitterReady: false })
+    const full = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const sold = recordSale(full, {
+      clientName: 'Mostrador',
+      phone: '',
+      userId: admin.userId,
+      lines: [{ name: 'Cargo FEL', qty: 1, price: 50 }],
+      discount: 0,
+      method: 'Efectivo',
+      invoiced: true,
+    })
+    expect(sold.ok).toBe(true)
+    if (!sold.ok) return
+    expect((await call('PUT', '/api/state', { base: full.revision, state: { ...full, ...sold.patch } }, admin.token)).status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const forged = {
+      ...after,
+      sales: (after.sales ?? []).map((item) =>
+        item.id === sold.value.id ? { ...item, fel: { status: 'certificada', identifier: 'falsa', uuid: 'inventado' } } : item,
+      ),
+    }
+    expect((await call('PUT', '/api/state', { base: after.revision, state: forged }, admin.token)).status).toBe(200)
+    const stored = ((await call('GET', '/api/state', undefined, admin.token)).body as AppState).sales?.find((item) => item.id === sold.value.id)
+    expect(stored?.status).toBe('pagada')
+    expect(stored?.fel).toBeUndefined()
+    const certify = await call('POST', '/api/fel/certify', { saleId: sold.value.id }, admin.token)
+    expect(certify.status).toBe(503)
+    expect(certify.body.error).toContain('llaves')
+    const kept = ((await call('GET', '/api/state', undefined, admin.token)).body as AppState).sales?.find((item) => item.id === sold.value.id)
+    expect(kept?.status).toBe('pagada')
+    expect(kept?.total).toBe(50)
+  })
+
   it('rechaza un corte con el efectivo contado alterado y un precio firmado por otro usuario', async () => {
     const admin = await login('admin')
     const full = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
@@ -634,5 +744,76 @@ describe('servidor', () => {
       cashCloses: (withClose.cashCloses ?? []).map((item) => (item.id === closed.value.id ? { ...item, counted: item.counted + 100 } : item)),
     }
     expect((await call('PUT', '/api/state', { base: withClose.revision, state: tampered }, admin.token)).status).toBe(400)
+  })
+
+  it('sin permiso de gastos se reporta el código y no se cuela otro egreso', async () => {
+    const admin = await login('admin')
+    const current = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const auth = {
+      id: 'auth-prueba',
+      code: 'P7K2',
+      concept: 'Hielo',
+      amount: 40,
+      category: 'Otros gastos',
+      area: 'administrativo' as const,
+      createdAt: '2026-12-03T12:00:00.000Z',
+      status: 'pendiente' as const,
+    }
+    const created = await call('PUT', '/api/state', { base: current.revision ?? 0, state: { ...current, expenseAuths: [...(current.expenseAuths ?? []), auth] } }, admin.token)
+    expect(created.status).toBe(200)
+    const worker = await limitedUser('sinGastos', ['citas'])
+    const seen = (await call('GET', '/api/state', undefined, worker.token)).body as AppState
+    const day = '2019-02-02'
+    const good = {
+      id: 'mov-codigo',
+      type: 'egreso' as const,
+      date: day,
+      concept: 'Bolsa de hielo',
+      amount: 25,
+      method: 'Efectivo',
+      notes: '',
+      document: 'EG-997',
+      category: 'Alquiler',
+      expenseAuthId: auth.id,
+    }
+    const bad = { id: 'mov-colado', type: 'egreso' as const, date: day, concept: 'Gasto inventado', amount: 900, method: 'Efectivo', notes: '', document: 'EG-996' }
+    const fake = { ...auth, id: 'auth-falsa', code: 'ZZZ9' }
+    const saved = await call(
+      'PUT',
+      '/api/state',
+      {
+        base: seen.revision ?? 0,
+        state: {
+          ...seen,
+          expenseAuths: [...(seen.expenseAuths ?? []).map((item) => (item.id === auth.id ? { ...item, status: 'usado' as const, amount: 900, movementId: good.id } : item)), fake],
+          movements: [good, bad, ...seen.movements],
+        },
+      },
+      worker.token,
+    )
+    expect(saved.status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, worker.token)).body as AppState
+    expect(after.movements.some((item) => item.id === 'mov-colado')).toBe(false)
+    expect(after.expenseAuths?.some((item) => item.id === 'auth-falsa')).toBe(false)
+    const kept = after.movements.find((item) => item.id === 'mov-codigo')
+    expect(kept?.amount).toBe(25)
+    expect(kept?.category).toBe('Otros gastos')
+    expect(after.expenseAuths?.find((item) => item.id === auth.id)?.status).toBe('usado')
+    expect(after.expenseAuths?.find((item) => item.id === auth.id)?.amount).toBe(40)
+    const reuse = await call(
+      'PUT',
+      '/api/state',
+      {
+        base: after.revision ?? 0,
+        state: {
+          ...after,
+          movements: [{ ...good, id: 'mov-reuso', document: 'EG-995', amount: 10 }, ...after.movements],
+        },
+      },
+      worker.token,
+    )
+    expect(reuse.status).toBe(200)
+    const later = (await call('GET', '/api/state', undefined, worker.token)).body as AppState
+    expect(later.movements.some((item) => item.id === 'mov-reuso')).toBe(false)
   })
 })

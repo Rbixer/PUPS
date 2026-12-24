@@ -3,7 +3,8 @@ import { BILLS, canonicalMethod, COINS, dailyCash, isBankRefill, lineAmount, rou
 import type { BankAccount, CashClose, CashCount, Movement } from './types'
 
 export type FormRow = { label: string; qty: number; amount: number }
-export type ExpenseRow = { concept: string; amount: number }
+/** `cash` es el gasto que salió de la gaveta: solo ese baja el total a entregar. */
+export type ExpenseRow = { concept: string; amount: number; cash: boolean }
 export type AccountRow = { name: string; number: string }
 
 /** Una hoja del corte, con la forma del cierre diario. */
@@ -23,6 +24,8 @@ export type CloseFormDay = {
   coins: FormRow[]
   expenses: ExpenseRow[]
   expenseTotal: number
+  /** Gastos pagados en efectivo; se restan del total a entregar. */
+  cashExpenseTotal: number
   ventaTotal: number
   nonCash: number
   productos: number
@@ -75,7 +78,7 @@ export function twoDepositAccounts(accounts: BankAccount[]): AccountRow[] {
   return [row(first, 1), row(second, 2)]
 }
 
-/** Arma una hoja por día. El total a entregar es la venta del día menos cheques, tarjetas, depósitos y transferencias. */
+/** Arma una hoja por día. El total a entregar es la venta del día menos cheques, tarjetas, transferencias y los gastos pagados en efectivo. */
 export function closeDaySheets(
   close: Pick<CashClose, 'date' | 'from' | 'opening' | 'count'> & { closedLabel?: string },
   movements: Movement[],
@@ -102,11 +105,12 @@ export function closeDaySheets(
       const method = canonicalMethod(item.method)
       if (isBankRefill(item)) continue
       if (method === 'Pedido' || item.method === 'Caja chica') {
-        if (item.type === 'egreso' && item.method === 'Caja chica') expenses.push({ concept: item.concept || 'Caja chica', amount: item.amount })
+        if (item.type === 'egreso' && item.method === 'Caja chica') expenses.push({ concept: `${item.concept || 'Caja chica'} · caja chica`, amount: item.amount, cash: false })
         continue
       }
       if (item.type === 'egreso' && !isRefund(item)) {
-        expenses.push({ concept: item.concept || item.category || 'Gasto', amount: item.amount })
+        const cash = method === 'Efectivo'
+        expenses.push({ concept: `${item.concept || item.category || 'Gasto'}${cash ? '' : ` · ${method.toLocaleLowerCase('es')}`}`, amount: item.amount, cash })
         continue
       }
       const kind = saleKind(item)
@@ -125,6 +129,7 @@ export function closeDaySheets(
       }
     }
     const nonCash = round2(cheques.amount + tarjetas.amount + transferencias.amount)
+    const cashExpenseTotal = round2(expenses.filter((item) => item.cash).reduce((sum, item) => sum + item.amount, 0))
     const count: CashCount | undefined = last ? close.count : undefined
     const who = meta.responsable?.trim() || ''
     sheets.push({
@@ -150,10 +155,11 @@ export function closeDaySheets(
       coins: denomRows(COINS, count?.coins),
       expenses,
       expenseTotal: round2(expenses.reduce((sum, item) => sum + item.amount, 0)),
+      cashExpenseTotal,
       ventaTotal: venta,
       nonCash,
       productos,
-      entregar: round2(venta - nonCash),
+      entregar: round2(venta - nonCash - cashExpenseTotal),
       accounts,
     })
   }

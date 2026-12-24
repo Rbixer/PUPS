@@ -59,7 +59,7 @@ export function Ventas() {
 }
 
 function Register() {
-  const { state, recordSale, currentUser } = useStore()
+  const { state, recordSale, currentUser, certifySale, lookupNit } = useStore()
   const products = shelfOf(state.products).filter((item) => item.kind !== 'insumo')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string>('Todo')
@@ -69,9 +69,11 @@ function Register() {
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<string>('Efectivo')
   const [invoiced, setInvoiced] = useState(false)
+  const [special, setSpecial] = useState<'' | 'domicilio' | 'hospedaje'>('')
   const [received, setReceived] = useState('')
   const [error, setError] = useState('')
   const [ticket, setTicket] = useState<Sale | null>(null)
+  const [felNote, setFelNote] = useState('')
   const cartRef = useRef<HTMLElement>(null)
   const needle = query.trim().toLowerCase()
   const visible = products
@@ -204,6 +206,7 @@ function Register() {
       discount: off,
       method,
       invoiced,
+      special: special || undefined,
     })
     if (!result.ok) {
       setError(result.error)
@@ -215,6 +218,12 @@ function Register() {
     setClient({ name: '', nit: 'CF', phone: '' })
     setDiscount('')
     setReceived('')
+    setSpecial('')
+    setFelNote('')
+    if (result.value.invoiced) {
+      setFelNote('Certificando la factura…')
+      void certifySale(result.value.id).then((message) => setFelNote(message ?? 'Factura certificada.'))
+    }
   }
 
   return (
@@ -375,7 +384,14 @@ function Register() {
                 value={client.nit}
                 onChange={(event) => setClient({ ...client, nit: event.target.value.toUpperCase() })}
                 onFocus={(event) => event.target.select()}
-                onBlur={() => setClient((current) => ({ ...current, nit: cleanNit(current.nit) }))}
+                onBlur={() => {
+                  const nit = cleanNit(client.nit)
+                  setClient((current) => ({ ...current, nit }))
+                  if (nit === 'CF') return
+                  void lookupNit(nit).then((found) => {
+                    if (found.ok) setClient((current) => ({ ...current, nit, name: current.name.trim() ? current.name : found.name }))
+                  })
+                }}
                 placeholder="CF"
                 autoCapitalize="characters"
               />
@@ -399,6 +415,13 @@ function Register() {
               </Field>
             ) : null}
             <InvoiceChoice value={invoiced} onChange={setInvoiced} />
+            <Field label="Tipo de cobro">
+              <select value={special} onChange={(event) => setSpecial(event.target.value as '' | 'domicilio' | 'hospedaje')}>
+                <option value="">Normal</option>
+                <option value="domicilio">Domicilio</option>
+                <option value="hospedaje">Hospedaje</option>
+              </select>
+            </Field>
           </div>
         </div>
         </div>
@@ -439,12 +462,22 @@ function Register() {
         </button>
       ) : null}
 
-      {ticket ? <Ticket sale={ticket} onClose={() => setTicket(null)} /> : null}
+      {ticket ? (
+        <Ticket
+          sale={state.sales?.find((item) => item.id === ticket.id) ?? ticket}
+          felNote={felNote}
+          onClose={() => setTicket(null)}
+          onRetry={() => {
+            setFelNote('Certificando la factura…')
+            void certifySale(ticket.id).then((message) => setFelNote(message ?? 'Factura certificada.'))
+          }}
+        />
+      ) : null}
     </div>
   )
 }
 
-function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
+function Ticket({ sale, felNote, onClose, onRetry }: { sale: Sale; felNote: string; onClose: () => void; onRetry: () => void }) {
   const subtotal = sale.lines.reduce((sum, line) => sum + line.qty * line.price, 0)
   function print() {
     document.body.classList.add('ticket-print')
@@ -470,6 +503,15 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
             </p>
             {sale.clientName ? <p>Cliente: {sale.clientName}</p> : null}
             {sale.nit ? <p>NIT: {sale.nit}</p> : null}
+            {sale.fel?.status === 'certificada' ? (
+              <p>
+                FEL {sale.fel.serie}-{sale.fel.numero}
+                <br />
+                {sale.fel.uuid}
+              </p>
+            ) : null}
+            {felNote ? <p>{felNote}</p> : null}
+            {sale.fel?.warning ? <p>{sale.fel.warning}</p> : null}
           </header>
           <table>
             <tbody>
@@ -510,6 +552,15 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
           <button type="button" className="btn btn-primary" onClick={print}>
             Imprimir recibo
           </button>
+          {sale.fel?.uuid ? (
+            <a className="btn btn-ghost" href={`https://report.feel.com.gt/ingfacereport/ingfacereport_documento?uuid=${encodeURIComponent(sale.fel.uuid)}`} target="_blank" rel="noreferrer">
+              Ver factura
+            </a>
+          ) : sale.invoiced && sale.status === 'pagada' ? (
+            <button type="button" className="btn btn-ghost" onClick={onRetry}>
+              Reintentar factura
+            </button>
+          ) : null}
         </div>
       </div>
     </Dialog>
@@ -517,7 +568,7 @@ function Ticket({ sale, onClose }: { sale: Sale; onClose: () => void }) {
 }
 
 function History() {
-  const { state, voidSale, allows } = useStore()
+  const { state, voidSale, voidCertifiedSale, certifySale, allows } = useStore()
   const canVoid = allows('anular')
   const [cursor, setCursor] = useState(() => isoDate().slice(0, 7))
   const [voiding, setVoiding] = useState<string | null>(null)
@@ -606,6 +657,15 @@ function History() {
                       <td>
                         {sale.clientName || 'Mostrador'}
                         {sale.nit ? <small>NIT {sale.nit}</small> : null}
+                        {sale.invoiced ? (
+                          <small>
+                            {sale.fel?.status === 'certificada'
+                              ? `FEL ${sale.fel.serie ?? ''}-${sale.fel.numero ?? ''}`
+                              : sale.fel?.status === 'anulada'
+                                ? 'Factura anulada'
+                                : sale.fel?.error || 'Factura sin certificar'}
+                          </small>
+                        ) : null}
                         <small>{sale.lines.map((line) => `${line.qty}× ${line.name}${line.employeeCode ? ` (${line.employeeCode})` : ''}`).join(', ')}</small>
                         {sale.lines
                           .filter((line) => line.listPrice !== undefined)
@@ -621,7 +681,7 @@ function History() {
                         {sale.status === 'pagada' ? <Tag tone="ok">{sale.method}</Tag> : sale.status === 'por cobrar' ? <Tag tone="warn">Por cobrar</Tag> : <Tag tone="mute">Anulada</Tag>}
                       </td>
                       <td>
-                        {canVoid && sale.status !== 'anulada' ? (
+                        {sale.status !== 'anulada' ? (
                           voiding === sale.id ? (
                             <div className="row-actions">
                               <input style={{ textAlign: 'left', minWidth: 140 }} placeholder="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} aria-label="Motivo de anulación" />
@@ -629,16 +689,27 @@ function History() {
                                 type="button"
                                 className="btn btn-primary btn-sm"
                                 onClick={() => {
-                                  const result = voidSale(sale.id, reason)
-                                  if (!result.ok) {
-                                    setError(result.error)
-                                    setNotice('')
-                                    return
-                                  }
-                                  setError('')
-                                  setNotice(`${sale.number} anulada. La existencia volvió al inventario.`)
-                                  setVoiding(null)
-                                  setReason('')
+                                  void (async () => {
+                                    if (sale.fel?.status === 'certificada') {
+                                      const message = await voidCertifiedSale(sale.id, reason)
+                                      if (message) {
+                                        setError(message)
+                                        setNotice('')
+                                        return
+                                      }
+                                    } else {
+                                      const result = voidSale(sale.id, reason)
+                                      if (!result.ok) {
+                                        setError(result.error)
+                                        setNotice('')
+                                        return
+                                      }
+                                    }
+                                    setError('')
+                                    setNotice(`${sale.number} anulada. La existencia volvió al inventario.`)
+                                    setVoiding(null)
+                                    setReason('')
+                                  })()
                                 }}
                               >
                                 Confirmar
@@ -649,9 +720,30 @@ function History() {
                             </div>
                           ) : (
                             <div className="row-actions">
-                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setVoiding(sale.id)}>
-                                Anular
-                              </button>
+                              {sale.invoiced && sale.status === 'pagada' && sale.fel?.status !== 'certificada' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    void certifySale(sale.id).then((message) => {
+                                      if (message) {
+                                        setError(message)
+                                        setNotice('')
+                                      } else {
+                                        setError('')
+                                        setNotice(`${sale.number}: factura certificada.`)
+                                      }
+                                    })
+                                  }}
+                                >
+                                  Reintentar factura
+                                </button>
+                              ) : null}
+                              {canVoid ? (
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setVoiding(sale.id)}>
+                                  Anular
+                                </button>
+                              ) : null}
                             </div>
                           )
                         ) : null}
@@ -691,7 +783,7 @@ function History() {
 }
 
 function Pending() {
-  const { state, settleOrder, voidSale, allows } = useStore()
+  const { state, settleOrder, voidSale, certifySale, allows } = useStore()
   const canVoid = allows('anular')
   const orders = state.movements.filter((item) => item.type === 'ingreso' && item.method === 'Pedido')
   const [methods, setMethods] = useState<Record<string, string>>({})
@@ -773,6 +865,12 @@ function Pending() {
                             }
                             setError('')
                             setNotice(`${order.document} cobrado con ${method.toLowerCase()}.`)
+                            if (invoices[order.id] && result.value.saleId) {
+                              void certifySale(result.value.saleId).then((message) => {
+                                if (message) setError(message)
+                                else setNotice(`${order.document} cobrado y factura certificada.`)
+                              })
+                            }
                           }}
                         >
                           Marcar cobrado

@@ -28,6 +28,7 @@ type Draft = {
   age: string
   request: string
   coatRecovery: boolean
+  special: '' | 'domicilio' | 'hospedaje'
   coatRecoveryAmount: string
   cost: string
   employeeCode: string
@@ -78,6 +79,7 @@ function blankDraft(): Draft {
     age: '',
     request: '',
     coatRecovery: false,
+    special: '',
     coatRecoveryAmount: '',
     cost: '',
     employeeCode: '',
@@ -104,6 +106,7 @@ function fromAppointment(item: Appointment): Draft {
     age: item.age ?? '',
     request: item.request ?? '',
     coatRecovery: Boolean(item.coatRecovery),
+    special: item.special ?? '',
     coatRecoveryAmount: item.coatRecoveryAmount ? String(item.coatRecoveryAmount) : '',
     cost: String(item.cost),
     employeeCode: item.employeeCode ?? '',
@@ -113,7 +116,7 @@ function fromAppointment(item: Appointment): Draft {
 }
 
 export function Citas() {
-  const { state, currentUser, allows, addAppointment, updateAppointment } = useStore()
+  const { state, currentUser, allows, addAppointment, updateAppointment, certifyFolio } = useStore()
   const workers = state.users.filter((item) => item.employeeCode && item.active)
   const today = isoDate()
   const [query, setQuery] = useState('')
@@ -713,6 +716,7 @@ export function Citas() {
                 age: age || undefined,
                 request: draft.request.trim() || undefined,
                 coatRecovery: draft.coatRecovery || undefined,
+                special: draft.special || undefined,
                 coatRecoveryAmount: draft.coatRecovery && extra > 0 ? extra : undefined,
                 cost: allows('costos') || editing === 'new' ? cost : editing.cost,
                 employeeCode: draft.employeeCode,
@@ -950,6 +954,13 @@ export function Citas() {
                   />
                 </Field>
               </div>
+              <Field label="Tipo de servicio">
+                <select value={draft.special} onChange={(event) => patch('special', event.target.value as Draft['special'])}>
+                  <option value="">Normal</option>
+                  <option value="domicilio">Domicilio</option>
+                  <option value="hospedaje">Hospedaje</option>
+                </select>
+              </Field>
               <div className="field-wide coat-extra">
                 <label className="check-line">
                   <input
@@ -1059,6 +1070,9 @@ export function Citas() {
               }
               charged(result)
               setCompleteTarget(null)
+              if (invoiced && allows('citas_cobrar')) {
+                void certifyFolio(completeTarget.folio).then((message) => { if (message) setCashError(message) })
+              }
             }}
           >
             <h2 id="done-title">Completar #{completeTarget.folio}</h2>

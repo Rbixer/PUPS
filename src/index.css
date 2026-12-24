@@ -383,6 +383,39 @@
   .admin .day-column { padding: 12px; }
 }
 
+.admin .expense-code {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  margin: 0;
+  padding: 18px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 16px;
+  background: var(--navy-50);
+  text-align: center;
+}
+.admin .expense-code span {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.admin .expense-code b {
+  font-size: 40px;
+  letter-spacing: 0.22em;
+  line-height: 1.1;
+  padding-left: 0.22em;
+}
+.admin .auth-card {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--aqua-soft);
+}
+.admin .auth-card p { margin: 0; }
+
 @custom-variant dark (&:where(html[data-theme='dark'], html[data-theme='dark'] *));
 
 @theme {

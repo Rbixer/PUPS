@@ -39,6 +39,7 @@ const Planilla = page(() => import('./pages/Planilla'), 'Planilla')
 const Contabilidad = page(() => import('./pages/Contabilidad'), 'Contabilidad')
 const Tareas = page(() => import('./pages/Tareas'), 'Tareas')
 const Asistencia = page(() => import('./pages/Asistencia'), 'Asistencia')
+const ReportarGasto = page(() => import('./pages/ReportarGasto'), 'ReportarGasto')
 const ComprasEmpleados = page(() => import('./pages/ComprasEmpleados'), 'ComprasEmpleados')
 const Reportes = page(() => import('./pages/Reportes'), 'Reportes')
 const Modulos = page(() => import('./pages/Modulos'), 'Modulos')
@@ -261,6 +262,7 @@ export function App() {
           }
         />
         <Route path="asistencia" element={<Asistencia />} />
+        <Route path="reportar-gasto" element={<ReportarGasto />} />
         <Route path="modulos" element={<Modulos />} />
         <Route path="*" element={<AdminHome />} />
       </Route>

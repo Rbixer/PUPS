@@ -21,8 +21,11 @@ import {
   type CatalogItem,
   type ControlField,
   type Conversation,
+  type DailyExpense,
+  type DepositSettlement,
   type FixedCost,
   type Lead,
+  type ExpenseAuth,
   type Movement,
   type Payable,
   type PayrollLine,
@@ -144,6 +147,8 @@ function anonymous(data?: PublicData | null): AppState {
     tasks: [],
     cashCloses: [],
     deposits: [],
+    settlements: [],
+    dailyExpenses: [],
     attendance: [],
     products: data?.products ?? seed.products,
     settings: { ...seed.settings, ...(data?.settings ?? {}) },
@@ -152,7 +157,7 @@ function anonymous(data?: PublicData | null): AppState {
   }
 }
 
-const MERGED = ['appointments', 'movements', 'leads', 'conversations', 'sales', 'stockMoves', 'suppliers', 'purchases', 'payables', 'fixedCosts', 'payrolls', 'tasks', 'cashCloses', 'deposits', 'attendance', 'products'] as const
+const MERGED = ['appointments', 'movements', 'leads', 'conversations', 'sales', 'stockMoves', 'suppliers', 'purchases', 'payables', 'fixedCosts', 'payrolls', 'tasks', 'cashCloses', 'deposits', 'settlements', 'dailyExpenses', 'attendance', 'products', 'expenseAuths'] as const
 
 type Merged = (typeof MERGED)[number]
 
@@ -449,6 +454,9 @@ type Store = {
   setControl: (year: number, month: number, field: ControlField, value: number | null) => void
   toggleUser: (id: string) => string | null
   addMovement: (movement: Omit<Movement, 'id' | 'document'> & { document?: string }) => Result<Movement>
+  issueExpenseAuth: (input: Omit<ops.ExpenseAuthDraft, 'by'>) => Result<ExpenseAuth>
+  cancelExpenseAuth: (id: string) => Result<ExpenseAuth>
+  reportExpenseAuth: (input: Omit<ops.ExpenseReport, 'by'>) => Result<{ auth: ExpenseAuth; movement: Movement }>
   saveProduct: (product: CatalogItem) => string | null
   importInventory: (rows: InventoryImportRow[]) => Result<ops.InventoryImportResult>
   recordSale: (input: Omit<ops.SaleInput, 'userId'>) => Result<Sale>
@@ -466,6 +474,9 @@ type Store = {
   payPayable: (input: { payableId: string; amount: number; method: string; date: string }) => Result<Movement>
   saveFixedCost: (item: FixedCost) => Result<FixedCost>
   payFixedCost: (input: { fixedId: string; period: string; amount: number; method: string; date: string; withTax?: boolean }) => Result<Movement>
+  saveDailyExpense: (item: DailyExpense) => Result<DailyExpense>
+  payDailyExpense: (input: { dailyId: string; amount?: number; method?: string }) => Result<Movement>
+  createSettlement: (input: { to: string; slips: ops.SettlementSlip[]; note: string }) => Result<DepositSettlement>
   updateWorker: (id: string, patch: ops.WorkerPatch) => Result<User>
   payPayroll: (input: { period: string; lines: PayrollLine[]; method: string; date: string }) => Result<PayrollRun>
   voidPayroll: (id: string) => Result<null>
@@ -487,6 +498,12 @@ type Store = {
   sendMessage: (conversationId: string, body: string, template?: boolean) => Promise<string | null>
   /** Manda una foto JPG o PNG al hilo. El texto, si lo hay, va como pie de foto. */
   sendImage: (conversationId: string, file: File, caption: string) => Promise<string | null>
+  felStatus: () => Promise<{ configured: boolean; emitterReady: boolean }>
+  lookupNit: (nit: string) => Promise<{ ok: true; name: string } | { ok: false; error: string }>
+  certifySale: (saleId: string) => Promise<string | null>
+  certifyMovement: (movementId: string) => Promise<string | null>
+  certifyFolio: (folio: number) => Promise<string | null>
+  voidCertifiedSale: (saleId: string, reason: string) => Promise<string | null>
   waCloudStatus: () => Promise<{ configured: boolean; phoneNumberId: string; template: string } | null>
   /** Baja un archivo de WhatsApp con la sesión y lo deja listo para mostrar. */
   waMedia: (id: string) => Promise<{ url: string; mime: string } | { error: string }>
@@ -550,6 +567,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const dirty = pending.current.length > 0 || (!server.current && saved.dirty)
       if (!dirty) touched.current = {}
       persist(next, { base, dirty, touched: server.current ? touched.current : unite(saved.touched ?? {}, touched.current) })
+    }
+  }
+
+  async function waitSynced() {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      if (pending.current.length === 0 && !pushing.current) return true
+      await engine.current?.push()
+      await new Promise((resolve) => window.setTimeout(resolve, 200))
+    }
+    return pending.current.length === 0
+  }
+
+  async function certifyFel(body: { saleId?: string; movementId?: string }) {
+    try {
+      if (!(await waitSynced())) return 'El cobro todavía no llegó al servidor. La factura se puede reintentar.'
+      const response = await request('POST', '/api/fel/certify', body)
+      const data = (await response.json().catch(() => ({}))) as { error?: string; state?: AppState }
+      if (data.state) {
+        server.current = data.state
+        pending.current = []
+        show(absorb(data.state, latest.current.sessionUserId))
+      }
+      if (!response.ok) return data.error ?? 'No se pudo certificar la factura.'
+      return null
+    } catch {
+      return OFFLINE
     }
   }
 
@@ -1026,6 +1069,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const next: Movement = { ...movement, id: newId(), at: new Date().toISOString(), document, concept, notes: movement.notes.trim(), amount: ops.round2(movement.amount) }
           return { ok: true, value: next, patch: { movements: [next, ...current.movements] } }
         }),
+      issueExpenseAuth: (input) => run('gastos', (current) => ops.issueExpenseAuth(current, { ...input, by: currentUser?.id })),
+      cancelExpenseAuth: (id) => run('gastos', (current) => ops.cancelExpenseAuth(current, id)),
+      reportExpenseAuth: (input) => run(null, (current) => ops.reportExpenseAuth(current, { ...input, by: currentUser?.id })),
       saveProduct: (product) => {
         const previous = (latest.current.products ?? []).find((item) => item.id === product.id)
         const onlyVisibility = Boolean(previous) && JSON.stringify({ ...previous, active: 0 }) === JSON.stringify({ ...product, active: 0 })
@@ -1053,6 +1099,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       payPayable: (input) => run('por_pagar', (current) => ops.payPayable(current, input)),
       saveFixedCost: (item) => run('gastos', (current) => ops.saveFixedCost(current, item)),
       payFixedCost: (input) => run('gastos', (current) => ops.payFixedCost(current, input)),
+      saveDailyExpense: (item) => run('gastos', (current) => ops.saveDailyExpense(current, item)),
+      payDailyExpense: (input) => run(['corte', 'gastos'], (current) => ops.payDailyExpense(current, input)),
+      createSettlement: (input) => run(['corte', 'corte_depositos'], (current) => ops.createSettlement(current, { ...input, userId: currentUser?.id })),
       updateWorker: (id, patch) => run('planilla_salarios', (current) => ops.updateWorker(current, id, patch)),
       payPayroll: (input) => run('planilla_pagar', (current) => ops.payPayroll(current, input)),
       voidPayroll: (id) => run('planilla_anular', (current) => ops.voidPayroll(current, id)),
@@ -1098,6 +1147,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         const result = run('whatsapp_enviar', (current) => ({ ok: true, value: next.id, patch: { conversations: [next, ...current.conversations] } }))
         return result.ok ? result.value : null
+      },
+      felStatus: async () => {
+        try {
+          const response = await request('GET', '/api/fel/status')
+          if (!response.ok) return { configured: false, emitterReady: false }
+          return (await response.json()) as { configured: boolean; emitterReady: boolean }
+        } catch {
+          return { configured: false, emitterReady: false }
+        }
+      },
+      lookupNit: async (nit) => {
+        try {
+          const response = await request('POST', '/api/fel/nit', { nit })
+          const data = (await response.json().catch(() => ({}))) as { name?: string; error?: string }
+          if (!response.ok || !data.name) return { ok: false, error: data.error ?? 'No se pudo consultar el NIT.' }
+          return { ok: true, name: data.name }
+        } catch {
+          return { ok: false, error: OFFLINE }
+        }
+      },
+      certifySale: async (saleId) => certifyFel({ saleId }),
+      certifyMovement: async (movementId) => certifyFel({ movementId }),
+      certifyFolio: async (folio) => {
+        if (!(await waitSynced())) return 'El cobro todavía no llegó al servidor. La factura se puede reintentar.'
+        const movement = latest.current.movements.find((item) => item.folio === folio && item.type === 'ingreso' && item.invoiced && !item.reverses)
+        if (!movement) return 'No encontré el cobro de esa cita para facturar.'
+        return certifyFel({ movementId: movement.id })
+      },
+      voidCertifiedSale: async (saleId, reason) => {
+        if (!can('anular')) return DENIED
+        try {
+          if (!(await waitSynced())) return 'El cobro todavía no llegó al servidor. Espera un momento y vuelve a anular.'
+          const response = await request('POST', '/api/fel/anular', { saleId, reason })
+          const data = (await response.json().catch(() => ({}))) as { error?: string; state?: AppState }
+          if (!response.ok) return data.error ?? 'No se pudo anular la factura.'
+          if (data.state) {
+            server.current = data.state
+            pending.current = []
+            show(absorb(data.state, latest.current.sessionUserId))
+          }
+          return null
+        } catch {
+          return OFFLINE
+        }
       },
       sendMessage: async (conversationId, body, template = false) => {
         const text = body.trim()
