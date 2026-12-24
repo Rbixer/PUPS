@@ -473,7 +473,10 @@ export function createApi(dataDir = path.resolve('data')) {
       if (cached && cached.mtime === mtime) return cached.state
       const parsed = readJson<AppState>(stateFile)
       if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.appointments)) {
-        const clean = migrate(parsed.settlementOpenings ? parsed : { ...parsed, settlementOpenings: [{ id: 'opening-1', date: '2026-12-23', servicios: 1735, ventas: 245 }] })
+        // Saldo inicial del cuadre: hasta el 23 de diciembre van servicios 1,635 y ventas 185; la plataforma cuadra desde el 24.
+        const current = parsed.settlementOpenings?.[0]
+        const wanted = !current || current.id === 'opening-1' ? [{ id: 'opening-2', date: '2026-12-24', servicios: 1635, ventas: 185 }] : parsed.settlementOpenings
+        const clean = migrate(wanted === parsed.settlementOpenings ? parsed : { ...parsed, settlementOpenings: wanted })
         const { state: withMedia, changed } = extractMedia(clean)
         if (clean !== parsed || changed) return writeState({ ...withMedia, revision: (parsed.revision ?? 0) + 1 })
         cached = { state: parsed, mtime }
