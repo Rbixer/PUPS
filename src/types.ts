@@ -604,6 +604,9 @@ export type SettlementDay = {
   cash: number
   card: number
   transfer: number
+  /** Servicios y ventas cobrados ese día (todos los métodos, ya sin devoluciones), para el acumulado administrativo. */
+  servicios?: number
+  ventas?: number
   expenses: number
   /** Ya depositado en los cierres de ese día. */
   deposited: number

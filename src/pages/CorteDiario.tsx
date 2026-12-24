@@ -370,6 +370,8 @@ export function CuadreDeposito() {
   const names = new Map(state.users.map((user) => [user.id, user.name]))
   const settlements = [...(state.settlements ?? [])].sort((a, b) => b.number - a.number)
   const toDeposit = Math.max(0, pending.toDeposit)
+  const totalServ = round2((pending.opening?.servicios ?? 0) + pending.days.reduce((sum, day) => sum + (day.servicios ?? 0), 0))
+  const totalVent = round2((pending.opening?.ventas ?? 0) + pending.days.reduce((sum, day) => sum + (day.ventas ?? 0), 0))
   const typed = slip.amount.trim() === '' ? toDeposit : amountOf(slip.amount)
   const amount = Number.isFinite(typed) ? round2(typed) : 0
   const gap = round2(pending.toDeposit - amount)
@@ -478,6 +480,8 @@ export function CuadreDeposito() {
                   <th className="num">Efectivo cobrado</th>
                   <th className="num" title="Gastos y devoluciones pagados en efectivo">Salidas de efectivo</th>
                   <th className="num">Efectivo neto</th>
+                  <th className="num">Servicios (acum.)</th>
+                  <th className="num">Ventas (acum.)</th>
                   <th className="num">Tarjeta</th>
                   <th className="num">Transferencia</th>
                   <th className="num">Dif. del conteo</th>
@@ -488,31 +492,46 @@ export function CuadreDeposito() {
                 {pending.opening ? (
                   <tr>
                     <td>Saldo inicial · antes del {longDate(pending.from)}</td>
-                    <td colSpan={2} className="muted">
-                      Servicios {money(pending.opening.servicios)} · Ventas {money(pending.opening.ventas)}
-                    </td>
+                    <td colSpan={2} />
                     <td className="num">{money(pending.opening.servicios + pending.opening.ventas)}</td>
+                    <td className="num">{money(pending.opening.servicios)}</td>
+                    <td className="num">{money(pending.opening.ventas)}</td>
                     <td colSpan={4} />
                   </tr>
                 ) : null}
-                {pending.days.map((day) => (
+                {pending.days.map((day, index) => {
+                  const before = pending.days.slice(0, index)
+                  const accServ = round2((pending.opening?.servicios ?? 0) + before.reduce((sum, item) => sum + (item.servicios ?? 0), 0) + (day.servicios ?? 0))
+                  const accVent = round2((pending.opening?.ventas ?? 0) + before.reduce((sum, item) => sum + (item.ventas ?? 0), 0) + (day.ventas ?? 0))
+                  return (
                   <tr key={day.date}>
                     <td>{longDate(day.date)}</td>
                     <td className="num">{money(day.cash + day.expenses)}</td>
                     <td className="num">{day.expenses ? `− ${money(day.expenses)}` : money(0)}</td>
                     <td className="num">{money(day.cash - day.deposited)}</td>
+                    <td className="num">
+                      {money(day.servicios ?? 0)}
+                      <small className="muted" style={{ display: 'block' }}>acum. {money(accServ)}</small>
+                    </td>
+                    <td className="num">
+                      {money(day.ventas ?? 0)}
+                      <small className="muted" style={{ display: 'block' }}>acum. {money(accVent)}</small>
+                    </td>
                     <td className="num">{money(day.card)}</td>
                     <td className="num">{money(day.transfer)}</td>
                     <td className="num">{day.difference === null ? '—' : day.difference === 0 ? 'Exacto' : money(day.difference)}</td>
                     <td>{pending.open.includes(day.date) ? <Tag tone="warn">Sin cerrar</Tag> : <Tag tone="ok">Cerrado</Tag>}</td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
               <tfoot>
                 <tr>
                   <th>Total a depositar</th>
                   <th colSpan={2} />
                   <th className="num">{money(pending.toDeposit)}</th>
+                  <th className="num">{money(totalServ)}</th>
+                  <th className="num">{money(totalVent)}</th>
                   <th colSpan={4} />
                 </tr>
               </tfoot>

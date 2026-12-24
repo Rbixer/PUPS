@@ -582,7 +582,30 @@ export function settlementPdf(input: { settlement: DepositSettlement; deposits: 
   box(MARGIN, top - 22, CONTENT_W, 22, 'DCE6F5')
   text(draw, 'TOTAL DE LOS DÍAS', columns[0], top - 15, 9, true, INK)
   right(money(item.toDeposit), PAGE_W - MARGIN - 10, top - 15, 10, true, INK)
-  top -= 44
+  top -= 34
+
+  // Acumulado administrativo de servicios y ventas (con el saldo inicial, si lo hay).
+  {
+    const cols = [MARGIN + 6, MARGIN + 130, MARGIN + 220, MARGIN + 320, MARGIN + 420]
+    box(MARGIN, top - 20, CONTENT_W, 20, NAVY)
+    ;['ACUMULADO', 'SERVICIOS', 'VENTAS', 'ACUM. SERVICIOS', 'ACUM. VENTAS'].forEach((label, index) => text(draw, label, cols[index], top - 14, 7.5, true, 'FFFFFF'))
+    top -= 20
+    let accServ = item.opening?.servicios ?? 0
+    let accVent = item.opening?.ventas ?? 0
+    const rows: string[][] = []
+    if (item.opening) rows.push(['Saldo inicial', money(item.opening.servicios), money(item.opening.ventas), money(accServ), money(accVent)])
+    for (const day of item.days.slice(0, 14)) {
+      accServ += day.servicios ?? 0
+      accVent += day.ventas ?? 0
+      rows.push([longDate(day.date), money(day.servicios ?? 0), money(day.ventas ?? 0), money(accServ), money(accVent)])
+    }
+    rows.forEach((cells, index) => {
+      if (index % 2 === 0) box(MARGIN, top - 18, CONTENT_W, 18, 'F7F9FC')
+      cells.forEach((value, col) => text(draw, fitLine(value, 8.5, 100), cols[col], top - 12, 8.5, col >= 3, INK))
+      top -= 18
+    })
+    top -= 16
+  }
 
   text(draw, 'BOLETAS DEL DEPÓSITO', MARGIN, top, 9, true, MUTED)
   top -= 16
