@@ -935,13 +935,22 @@ describe('comisión por actividad firmada y por ventas', () => {
     expect(payrollLine({ ...worker, serviceRates: { Corte: 20 } }, appointments, '2026-12').commission).toBe(0)
   })
 
-  it('una visita pendiente o cancelada no paga la firma, y mover la fecha no la cambia de mes', () => {
+  it('una visita pendiente firmada sí paga, una cancelada no, y mover la fecha no la cambia de mes', () => {
     const pending = { ...visit(906, [{ userId: 'w2', activities: ['corte'] }]), status: 'pendiente' as const }
+    const cancelled = { ...visit(908, [{ userId: 'w2', activities: ['corte'] }]), status: 'cancelada' as const }
     const moved = { ...visit(907, [{ userId: 'w2', activities: ['corte'] }]), date: '2027-01-04', work: [{ userId: 'w2', name: 'Luis', employeeCode: '2002', activities: ['corte' as const], at: '2026-12-10T18:00:00.000Z', date: '2026-12-10' }] }
     const rates = { ...worker, serviceRates: { Corte: 20 } }
-    expect(payrollLine(rates, [pending], '2026-12').commission).toBe(0)
+    expect(payrollLine(rates, [pending], '2026-12').commissionFixed).toBe(20)
+    expect(payrollLine(rates, [cancelled], '2026-12').commission).toBe(0)
     expect(payrollLine(rates, [moved], '2026-12').commissionFixed).toBe(20)
     expect(payrollLine(rates, [moved], '2027-01').commission).toBe(0)
+  })
+
+  it('el reporte del día usa el día en que se firmó, no la fecha futura de la cita', () => {
+    const appointments = [{ ...visit(909, [{ userId: 'w2', activities: ['unas', 'manto'] }]), status: 'pendiente' as const, date: '2026-12-30', work: [{ userId: 'w2', name: 'Luis', employeeCode: '2002', activities: ['unas' as const, 'manto' as const], at: '2026-12-24T18:36:39.319Z', date: '2026-12-30' }] }]
+    const rates = [{ ...worker, serviceRates: { 'Corte de uñas': 5, 'Recuperación de manto': 5 } } as never]
+    expect(dailyWork(rates, appointments, '2026-12-24')[0]?.total).toBe(10)
+    expect(dailyWork(rates, appointments, '2026-12-30')).toHaveLength(0)
   })
 
   it('la comisión por ventas depende del escalón del mes', () => {

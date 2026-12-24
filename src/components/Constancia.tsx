@@ -656,7 +656,7 @@ export function Constancia({
                     setSigning(false)
                     setPin('')
                     if (problem) setWorkError(problem)
-                    else setWorkNote('Firmado. La comisión quedó a nombre de quien puso el PIN.')
+                    else setWorkNote(live.status === 'pendiente' ? 'Firmado. La comisión ya quedó a nombre de quien puso el PIN. La cita puede seguir pendiente hasta que se complete y se cobre.' : 'Firmado. La comisión quedó a nombre de quien puso el PIN.')
                   })
                 }}
               >

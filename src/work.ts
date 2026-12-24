@@ -1,3 +1,4 @@
+import { isoDate } from './format'
 import { round2 } from './ops'
 import type { Appointment, User, WorkId, WorkLog } from './types'
 
@@ -54,7 +55,7 @@ export function dailyWork(users: User[], appointments: Appointment[], date: stri
   for (const appointment of appointments) {
     if (appointment.status === 'cancelada') continue
     for (const log of appointment.work ?? []) {
-      if (workDate(appointment, log) !== date) continue
+      if (signedDay(appointment, log) !== date) continue
       const user = byId.get(log.userId)
       const row =
         rows.get(log.userId) ??
@@ -84,9 +85,9 @@ export function monthWorkPay(user: User, appointments: Appointment[], period: st
   let amount = 0
   let count = 0
   for (const appointment of appointments) {
-    if (appointment.status !== 'completada') continue
+    if (appointment.status === 'cancelada') continue
     for (const log of appointment.work ?? []) {
-      if (log.userId !== user.id || !workDate(appointment, log).startsWith(period)) continue
+      if (log.userId !== user.id || !signedDay(appointment, log).startsWith(period)) continue
       for (const id of log.activities) {
         amount = round2(amount + workRate(user, id))
         count += 1
@@ -99,6 +100,15 @@ export function monthWorkPay(user: User, appointments: Appointment[], period: st
 /** Fecha con la que cuenta la firma: la guardada al firmar, o la de la cita en firmas viejas. */
 export function workDate(appointment: Pick<Appointment, 'date'>, log: Pick<WorkLog, 'date'>) {
   return log.date && /^\d{4}-\d{2}-\d{2}$/.test(log.date) ? log.date : appointment.date
+}
+
+/** Día en que se firmó. La comisión cuenta al firmar, aunque la cita siga pendiente. */
+export function signedDay(appointment: Pick<Appointment, 'date'>, log: Pick<WorkLog, 'at' | 'date'>) {
+  if (typeof log.at === 'string' && log.at) {
+    const parsed = new Date(log.at)
+    if (!Number.isNaN(parsed.getTime())) return isoDate(parsed)
+  }
+  return workDate(appointment, log)
 }
 
 /** Limpia firmas que vienen de un respaldo. Un guardado normal no puede inventarlas. */

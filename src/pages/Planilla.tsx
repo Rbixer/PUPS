@@ -436,7 +436,7 @@ function Activities() {
           </div>
         </div>
       )}
-      <p className="hint">Cada número es una actividad firmada con el PIN en la ficha de egreso. El total usa la tarifa de cada trabajador. Si una tarifa está vacía, esa actividad cuenta pero suma Q0.</p>
+      <p className="hint">Cada número es una actividad firmada con el PIN en la ficha de egreso. Cuenta el día en que se firmó, aunque la cita siga pendiente. El total usa la tarifa de cada trabajador. Si una tarifa está vacía, esa actividad cuenta pero suma Q0.</p>
     </div>
   )
 }
