@@ -20,13 +20,47 @@ export const LEGAL_BONUS = 250
 /** `purchases` es lo que se descuenta por compras del trabajador; ya va incluido en `deductions`. */
 export type PayrollAdjust = { extra: number; deductions: number; purchases?: number }
 
-/** Tarifa fija de un servicio según su nombre; 0 si no tiene. */
+/** Tarifa fija de un servicio: gana la clave que coincide con el nombre, y si hay varias, la más larga ("Baño y corte" antes que "Baño"). */
 export function serviceRate(rates: Record<string, number> | undefined, name: string) {
   if (!rates) return 0
   const wanted = fold(name)
-  const key = Object.keys(rates).find((item) => fold(item) === wanted)
-  const value = key ? Number(rates[key]) : 0
+  let best = ''
+  for (const key of Object.keys(rates)) {
+    const folded = fold(key)
+    if (!folded) continue
+    if ((wanted === folded || wanted.startsWith(`${folded} `)) && folded.length > best.length) best = key
+  }
+  const value = best ? Number(rates[best]) : 0
   return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/** Deja solo tarifas válidas: nombre corto y monto entre 0 y 10,000. */
+export function cleanServiceRates(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const out: Record<string, number> = {}
+  for (const [name, amount] of Object.entries(value as Record<string, unknown>)) {
+    if (!name.trim() || name.length > 80 || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 10000) continue
+    out[name.trim()] = round2(amount)
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** Escalones de comisión por ventas válidos, de menor a mayor. */
+export function cleanSalesTiers(value: unknown): { from: number; amount: number }[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out = value
+    .filter((item): item is { from: number; amount: number } => Boolean(item) && Number.isFinite(item.from) && Number.isFinite(item.amount) && item.from >= 0 && item.amount > 0 && item.from <= 10_000_000 && item.amount <= 1_000_000)
+    .map((item) => ({ from: round2(item.from), amount: round2(item.amount) }))
+    .sort((a, b) => a.from - b.from)
+    .slice(0, 6)
+  return out.length ? out : undefined
+}
+
+/** Comisión del mes por lo vendido en mostrador: la del escalón más alto que alcance. */
+export function salesTierCommission(tiers: { from: number; amount: number }[] | undefined, total: number) {
+  let amount = 0
+  for (const tier of cleanSalesTiers(tiers) ?? []) if (total >= tier.from) amount = tier.amount
+  return amount
 }
 
 export function workersOf(users: User[]) {
@@ -70,15 +104,30 @@ export function posGroomingFor(user: User, sales: Sale[] | undefined, period: st
   return rows
 }
 
-export function payrollLine(user: User, appointments: Appointment[], period: string, adjust: PayrollAdjust = { extra: 0, deductions: 0 }, sales: Sale[] = [], serviceRates?: Record<string, number>): PayrollLine {
+export function payrollLine(user: User, appointments: Appointment[], period: string, adjust: PayrollAdjust = { extra: 0, deductions: 0 }, sales: Sale[] = []): PayrollLine {
   const share = workedShare(user.hiredAt, period)
   const salary = round2((user.salary ?? 0) * share)
   const done = servicesFor(user, appointments, period)
   const counter = posGroomingFor(user, sales, period)
   const servicesBase = round2(done.reduce((sum, item) => sum + item.cost, 0) + counter.reduce((sum, item) => sum + item.amount, 0))
   const commissionRate = user.commissionRate ?? 0
-  const commissionFixed = round2(done.reduce((sum, item) => sum + serviceRate(serviceRates, item.service), 0) + counter.reduce((sum, item) => sum + serviceRate(serviceRates, item.name), 0))
-  const commission = round2((servicesBase * commissionRate) / 100 + commissionFixed)
+  const rates = user.serviceRates
+  const posFixed = (sales ?? []).reduce((total, sale) => {
+    if (sale.status === 'anulada' || !sale.date.startsWith(period)) return total
+    return (
+      total +
+      sale.lines.reduce((sum, line) => {
+        const mine = (user.employeeCode && line.employeeCode === user.employeeCode) || (line.employeeId && line.employeeId === user.id)
+        return mine ? sum + serviceRate(rates, line.name) * Math.max(0, line.qty) : sum
+      }, 0)
+    )
+  }, 0)
+  const commissionFixed = round2(done.reduce((sum, item) => sum + serviceRate(rates, item.service), 0) + posFixed)
+  const soldCounter = (sales ?? [])
+    .filter((item) => item.userId === user.id && item.status !== 'anulada' && !item.employeeId && item.date.startsWith(period))
+    .reduce((sum, item) => sum + item.total, 0)
+  const commissionSales = round2(salesTierCommission(user.salesCommission, soldCounter))
+  const commission = round2((servicesBase * commissionRate) / 100 + commissionFixed + commissionSales)
   const incentive = round2(Math.max(0, (user.incentive ?? 0) * share))
   const bonus = round2(salary > 0 || commission > 0 || incentive > 0 ? (user.bonus ?? LEGAL_BONUS) * share : 0)
   const extra = round2(Math.max(0, adjust.extra || 0))
@@ -103,6 +152,7 @@ export function payrollLine(user: User, appointments: Appointment[], period: str
     services: done.length + counter.length,
     commissionRate,
     ...(commissionFixed ? { commissionFixed } : {}),
+    ...(commissionSales ? { commissionSales } : {}),
     commission,
     bonus,
     incentive,

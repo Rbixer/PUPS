@@ -413,7 +413,6 @@ export const SETTING_PERMISSIONS: Record<string, Permission[]> = {
   taxRegime: ['conta_regimen'],
   taxHistory: ['conta_regimen'],
   cashFloat: ['caja', 'corte'],
-  serviceCommissions: ['planilla_salarios'],
 }
 
 export function settingAllowed(user: Parameters<typeof allows>[0], key: string) {

@@ -909,24 +909,39 @@ describe('autorización de gastos', () => {
   })
 })
 
-describe('comisión fija por servicio', () => {
+describe('comisión por servicio y por ventas, por persona', () => {
   const worker = { id: 'w2', name: 'Luis', username: 'luis', password: '', role: 'Trabajador' as const, active: true, employeeCode: '2002', salary: 0, commissionRate: 0 }
   const done = (id: number, service: string, cost: number) => ({ ...createSeed().appointments[0], id, folio: id, service, cost, status: 'completada' as const, date: '2026-12-10', employeeCode: '2002' })
+  const sale = (id: string, total: number, extra: Record<string, unknown> = {}) =>
+    ({ id, number: id, date: '2026-12-12', userId: 'w2', status: 'activa', lines: [], total, subtotal: total, discount: 0, method: 'Efectivo', ...extra }) as never
 
-  it('suma una tarifa por cada servicio hecho, igual para todos', () => {
+  it('suma la tarifa de cada servicio según la persona', () => {
     const appointments = [done(901, 'Baño y corte', 200), done(902, 'Baño y corte', 200), done(903, 'Corte higiénico', 100), done(904, 'Corte de raza', 150)]
-    const line = payrollLine(worker, appointments, '2026-12', { extra: 0, deductions: 0 }, [], { 'Baño y corte': 25, 'corte higienico': 10 })
+    const rates = { 'Baño y corte': 25, 'corte higienico': 10 }
+    const line = payrollLine({ ...worker, serviceRates: rates }, appointments, '2026-12', { extra: 0, deductions: 0 }, [])
     expect(line.commissionFixed).toBe(60)
     expect(line.commission).toBe(60)
-    expect(line.services).toBe(4)
+    expect(payrollLine(worker, appointments, '2026-12').commission).toBe(0)
   })
 
-  it('se suma al porcentaje de la ficha y sin tarifas todo sigue igual', () => {
-    const appointments = [done(905, 'Baño y corte', 200)]
-    const withBoth = payrollLine({ ...worker, commissionRate: 10 }, appointments, '2026-12', { extra: 0, deductions: 0 }, [], { 'Baño y corte': 25 })
-    expect(withBoth.commission).toBe(45)
-    const none = payrollLine({ ...worker, commissionRate: 10 }, appointments, '2026-12')
-    expect(none.commission).toBe(20)
-    expect(none.commissionFixed).toBeUndefined()
+  it('la vacuna cobrada en el mostrador con su código suma por cada una', () => {
+    const vaccines = sale('v1', 150, { lines: [{ name: 'Vacuna quíntuple', qty: 2, price: 75, employeeCode: '2002' }] })
+    const line = payrollLine({ ...worker, serviceRates: { Vacuna: 15 } }, [], '2026-12', { extra: 0, deductions: 0 }, [vaccines])
+    expect(line.commissionFixed).toBe(30)
+  })
+
+  it('la comisión por ventas depende del escalón del mes', () => {
+    const tiers = [{ from: 10000, amount: 200 }, { from: 12000, amount: 500 }]
+    const pay = (total: number) => payrollLine({ ...worker, salesCommission: tiers }, [], '2026-12', { extra: 0, deductions: 0 }, [sale('a', total)])
+    expect(pay(9999).commission).toBe(0)
+    expect(pay(10000).commission).toBe(200)
+    expect(pay(11999).commissionSales).toBe(200)
+    expect(pay(12000).commissionSales).toBe(500)
+    expect(pay(15000).commission).toBe(500)
+  })
+
+  it('se suma al porcentaje de la ficha', () => {
+    const line = payrollLine({ ...worker, commissionRate: 10, serviceRates: { 'Baño y corte': 25 } }, [done(905, 'Baño y corte', 200)], '2026-12')
+    expect(line.commission).toBe(45)
   })
 })

@@ -111,6 +111,10 @@ export type User = {
   salary?: number
   /** Porcentaje de «Otros (comisiones)» sobre los servicios del mes. */
   commissionRate?: number
+  /** Q que gana por cada servicio hecho, según el nombre del servicio (corte, baño, vacuna…). */
+  serviceRates?: Record<string, number>
+  /** Comisión mensual por ventas de mostrador: el escalón más alto que alcance. */
+  salesCommission?: { from: number; amount: number }[]
   /** Bonificación decreto 37-2000. Si falta, Q250. No lleva IGSS. */
   bonus?: number
   /** Bonificación incentivo, además del decreto. Sí lleva IGSS. */
@@ -473,6 +477,8 @@ export type PayrollLine = {
   commissionRate: number
   /** De la comisión, lo que vino de la tarifa fija por servicio. */
   commissionFixed?: number
+  /** De la comisión, lo que vino del escalón de ventas del mes. */
+  commissionSales?: number
   commission: number
   bonus: number
   /** Bonificación incentivo del mes. */
@@ -682,8 +688,6 @@ export type Settings = {
   productCategories?: string[]
   /** Cuentas donde se depositan las boletas del corte. */
   bankAccounts?: BankAccount[]
-  /** Comisión fija en quetzales que gana el trabajador por cada servicio hecho, según el nombre del servicio. */
-  serviceCommissions?: Record<string, number>
   /** Datos fiscales del emisor. Las llaves de INFILE van en el servidor, no aquí. */
   fel?: FelEmitter
 }

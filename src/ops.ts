@@ -3,6 +3,7 @@ import { isGroomingCharge } from './grooming'
 import { addDays, isoDate, money, newId, normalizePhone } from './format'
 import { appointmentDue } from './visit'
 import { specialAmounts } from './dailyCut'
+import { cleanSalesTiers, cleanServiceRates } from './payroll'
 import { fold, matchProduct, type InventoryImportRow } from './inventoryImport'
 import { applyShopOrder, categoryNames, normalizeCategory, shelfOf, type ShopLine } from './shop'
 import type {
@@ -1442,7 +1443,7 @@ export function dailyExpensesFrom(current: AppState, incoming: Movement[] | unde
   return acceptDailyExpenses(current, Array.isArray(incoming) ? incoming : [])
 }
 
-export type WorkerPatch = Pick<User, 'commissionRate' | 'bonus' | 'incentive' | 'salaryAdvance' | 'workerExpense' | 'hiredAt' | 'salary' | 'salesGoal' | 'servicesGoal'>
+export type WorkerPatch = Pick<User, 'serviceRates' | 'salesCommission' | 'commissionRate' | 'bonus' | 'incentive' | 'salaryAdvance' | 'workerExpense' | 'hiredAt' | 'salary' | 'salesGoal' | 'servicesGoal'>
 
 export function updateWorker(state: AppState, id: string, patch: WorkerPatch): Op<User> {
   const target = state.users.find((item) => item.id === id)
@@ -1451,7 +1452,7 @@ export function updateWorker(state: AppState, id: string, patch: WorkerPatch): O
     if (value !== undefined && (!Number.isFinite(value) || value < 0)) return fail('Revisa los montos del trabajador.')
   }
   if (patch.commissionRate !== undefined && patch.commissionRate > 100) return fail('La comisión no puede pasar de 100 %.')
-  const next: User = { ...target, ...patch, hiredAt: patch.hiredAt || undefined }
+  const next: User = { ...target, ...patch, serviceRates: cleanServiceRates(patch.serviceRates), salesCommission: cleanSalesTiers(patch.salesCommission) ?? [], hiredAt: patch.hiredAt || undefined }
   return { ok: true, value: next, patch: { users: state.users.map((item) => (item.id === id ? next : item)) } }
 }
 

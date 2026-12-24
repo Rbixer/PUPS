@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { allows, allowsAny, settingAllowed } from '../src/access'
+import { cleanSalesTiers, cleanServiceRates } from '../src/payroll'
 import { BOOKABLE_SERVICES } from '../src/catalog'
 import { isoDate, longDate, MEDIA_LABEL, newId, normalizePhone, publicSiteContent } from '../src/format'
 import { auditIncoming, closedOn, nextFolio, placeOrder, settleExpenseAuths, voidSale, withCounters } from '../src/ops'
@@ -446,7 +447,7 @@ export function createApi(dataDir = path.resolve('data')) {
   /** Pasa las claves del archivo de datos al archivo de acceso. Ninguna clave sale del servidor. */
   function migrate(input: AppState) {
     // Gastos fijos diarios de origen: solo una vez, cuando la lista nunca existió.
-    const state: AppState = input.dailyExpenses
+    let state: AppState = input.dailyExpenses
       ? input
       : {
           ...input,
@@ -455,6 +456,18 @@ export function createApi(dataDir = path.resolve('data')) {
             { id: 'daily-pasivos', name: 'Pasivos laborales', category: 'Prestaciones laborales', amount: 100, method: 'Efectivo', active: true },
           ],
         }
+    // Comisión por ventas de Isabella y Hugo: desde Q10,000 gana Q200 y desde Q12,000 gana Q500. Solo si aún no tienen escalones.
+    const tiered = state.users.some((user) => user.employeeCode && user.salesCommission === undefined && /^(isabella|hugo)\b/i.test(user.name))
+    if (tiered) {
+      state = {
+        ...state,
+        users: state.users.map((user) =>
+          user.employeeCode && user.salesCommission === undefined && /^(isabella|hugo)\b/i.test(user.name)
+            ? { ...user, salesCommission: [{ from: 10000, amount: 200 }, { from: 12000, amount: 500 }] }
+            : user,
+        ),
+      }
+    }
     const pending = state.users.filter((user) => typeof user.password === 'string' && user.password)
     if (pending.length === 0) return state
     const auth = loadAuth()
@@ -585,6 +598,8 @@ export function createApi(dataDir = path.resolve('data')) {
           salary: next.salary,
           salesGoal: next.salesGoal,
           servicesGoal: next.servicesGoal,
+          serviceRates: cleanServiceRates(next.serviceRates),
+          salesCommission: cleanSalesTiers(next.salesCommission) ?? [],
         }
       })
     }
@@ -593,12 +608,7 @@ export function createApi(dataDir = path.resolve('data')) {
     for (const key of new Set([...Object.keys(current.settings), ...Object.keys(proposed)])) {
       if (!settingAllowed(user, key)) continue
       if (proposed[key] === undefined) delete settings[key]
-      else if (key === 'serviceCommissions') {
-        const rates = proposed[key]
-        const valid = rates && typeof rates === 'object' && !Array.isArray(rates) && Object.entries(rates).every(([name, value]) => name.length <= 80 && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 10000)
-        if (!valid) throw new HttpError(400, 'Las comisiones por servicio no son válidas.')
-        settings[key] = rates
-      } else if (key === 'fel') {
+      else if (key === 'fel') {
         const emitter = cleanFelEmitter(proposed[key] as Record<string, string>)
         if (!emitter) throw new HttpError(400, 'Los datos fiscales del emisor no son válidos.')
         settings[key] = emitter

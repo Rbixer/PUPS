@@ -9,6 +9,9 @@ import { useStore } from '../store'
 import type { User } from '../types'
 
 
+/** Servicios por los que puede ganar comisión fija: los del catálogo y los que se cobran aparte. */
+const RATE_SERVICES = [...SERVICE_NAMES.filter((name) => name !== 'Pet shop'), 'Recuperación de manto', 'Vacuna']
+
 const pct = (value: number) => `${round2(value * 100)} %`
 
 export function Planilla() {
@@ -35,12 +38,7 @@ export function Planilla() {
           { id: 'historial', label: 'Historial' },
         ]}
       />
-      {tab === 'pago' ? <Run /> : tab === 'equipo' ? (
-        <>
-          <ServiceRates />
-          <Workers />
-        </>
-      ) : tab === 'pasivo' ? <Liabilities /> : <History />}
+      {tab === 'pago' ? <Run /> : tab === 'equipo' ? <Workers /> : tab === 'pasivo' ? <Liabilities /> : <History />}
     </section>
   )
 }
@@ -60,7 +58,7 @@ function Run() {
     const deductions = amountOf(deductionText(id)) || 0
     return { extra: amountOf(adjust[id]?.extra ?? '') || 0, deductions, purchases: Math.min(owed[id] ?? 0, deductions) }
   }
-  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id), state.sales, state.settings.serviceCommissions))
+  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id), state.sales))
   const totals = payrollTotals(lines)
   const setField = (id: string, key: 'extra' | 'deductions', value: string) =>
     setAdjust((current) => ({ ...current, [id]: { extra: current[id]?.extra ?? '', deductions: deductionText(id), [key]: value } }))
@@ -128,7 +126,7 @@ function Run() {
                     <td>
                       <strong>{line.name}</strong>
                       <small>
-                        {line.code} · {count(line.services, 'servicio', 'servicios')} por {money(line.servicesBase)} al {line.commissionRate} %{line.commissionFixed ? ` + ${money(line.commissionFixed)} por tarifa de servicio` : ''}
+                        {line.code} · {count(line.services, 'servicio', 'servicios')} por {money(line.servicesBase)} al {line.commissionRate} %{line.commissionFixed ? ` + ${money(line.commissionFixed)} por tarifa de servicio` : ''}{line.commissionSales ? ` + ${money(line.commissionSales)} por ventas del mes` : ''}
                       </small>
                       {line.purchases ? <small>Incluye {money(line.purchases)} de compras en tienda</small> : null}
                     </td>
@@ -241,57 +239,6 @@ function Run() {
   )
 }
 
-/** Lo que gana el trabajador por cada servicio hecho; igual para todos. */
-function ServiceRates() {
-  const { state, allows, updateSettings } = useStore()
-  const saved = state.settings.serviceCommissions ?? {}
-  const names = SERVICE_NAMES.filter((name) => name !== 'Pet shop')
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(names.map((name) => [name, saved[name] ? String(saved[name]) : ''])))
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const save = () => {
-    const next: Record<string, number> = {}
-    for (const name of names) {
-      const raw = values[name]?.trim()
-      if (!raw) continue
-      const value = amountOf(raw)
-      if (!Number.isFinite(value) || value < 0 || value > 10000) {
-        setError(`Revisa la comisión de ${name}.`)
-        setNotice('')
-        return
-      }
-      if (value > 0) next[name] = round2(value)
-    }
-    updateSettings({ serviceCommissions: next })
-    setError('')
-    setNotice('Comisiones por servicio guardadas. Aplican a los servicios completados del mes que aún no se paga.')
-  }
-  return (
-    <div className="biz-form">
-      <header className="module-bar">
-        <h3>Comisión por servicio</h3>
-        <span>Q por cada servicio hecho · igual para todos</span>
-      </header>
-      <Flash error={error} notice={notice} />
-      <fieldset className="plain-fieldset" disabled={!allows('planilla_salarios')}>
-        <div className="team-fields">
-          {names.map((name) => (
-            <Field key={name} label={`${name} (Q)`}>
-              <input className="num" inputMode="decimal" placeholder="0" value={values[name] ?? ''} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} />
-            </Field>
-          ))}
-        </div>
-        <p className="hint">
-          Cada vez que un trabajador completa un servicio (o lo cobra en el punto de venta con su código), gana esa cantidad. Se suma al porcentaje que tenga en su ficha y entra en la planilla del mes.
-        </p>
-        <button type="button" className="btn btn-primary" onClick={save}>
-          Guardar comisiones
-        </button>
-      </fieldset>
-    </div>
-  )
-}
-
 function Workers() {
   const { state, allows, updateWorker } = useStore()
   const workers = workersOf(state.users)
@@ -337,6 +284,11 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
     salesGoal: user.salesGoal ? String(user.salesGoal) : '',
     servicesGoal: user.servicesGoal ? String(user.servicesGoal) : '',
   })
+  const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(RATE_SERVICES.map((name) => [name, user.serviceRates?.[name] ? String(user.serviceRates[name]) : ''])))
+  const [tiers, setTiers] = useState<{ from: string; amount: string }[]>(() => {
+    const saved = user.salesCommission ?? []
+    return [0, 1, 2].map((index) => ({ from: saved[index] ? String(saved[index].from) : '', amount: saved[index] ? String(saved[index].amount) : '' }))
+  })
   return (
     <form
       className="ledger biz-form"
@@ -352,6 +304,8 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
           hiredAt: form.hiredAt || undefined,
           salesGoal: form.salesGoal.trim() ? amountOf(form.salesGoal) : undefined,
           servicesGoal: form.servicesGoal.trim() ? Math.floor(amountOf(form.servicesGoal)) : undefined,
+          serviceRates: Object.fromEntries(RATE_SERVICES.map((name) => [name, rates[name]?.trim() ? amountOf(rates[name]) : 0]).filter(([, value]) => (value as number) > 0)),
+          salesCommission: tiers.filter((tier) => tier.amount.trim()).map((tier) => ({ from: tier.from.trim() ? amountOf(tier.from) : 0, amount: amountOf(tier.amount) })),
         })
       }}
     >
@@ -386,6 +340,28 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
         <Field label="Meta de servicios al mes">
           <input className="num" inputMode="numeric" value={form.servicesGoal} onChange={(event) => setForm({ ...form, servicesGoal: event.target.value })} placeholder="Sin meta" />
         </Field>
+      </div>
+      <h3>Comisión por servicio hecho (Q)</h3>
+      <div className="form-pair">
+        {RATE_SERVICES.map((name) => (
+          <Field key={name} label={name}>
+            <input className="num" inputMode="decimal" placeholder="No gana" value={rates[name] ?? ''} onChange={(event) => setRates({ ...rates, [name]: event.target.value })} />
+          </Field>
+        ))}
+      </div>
+      <h3>Comisión por ventas del mes (mostrador)</h3>
+      <p className="hint">Gana el monto del escalón más alto que alcance en el mes. Ejemplo: desde Q10,000 gana Q200; desde Q12,000 gana Q500. Debajo del primer escalón no gana comisión.</p>
+      <div className="form-pair">
+        {tiers.map((tier, index) => (
+          <div key={index} className="form-pair">
+            <Field label={`Escalón ${index + 1}: vende desde (Q)`}>
+              <input className="num" inputMode="decimal" placeholder="Sin escalón" value={tier.from} onChange={(event) => setTiers(tiers.map((item, at) => (at === index ? { ...item, from: event.target.value } : item)))} />
+            </Field>
+            <Field label="Gana (Q)">
+              <input className="num" inputMode="decimal" placeholder="0" value={tier.amount} onChange={(event) => setTiers(tiers.map((item, at) => (at === index ? { ...item, amount: event.target.value } : item)))} />
+            </Field>
+          </div>
+        ))}
       </div>
       <button type="submit" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }}>
         Guardar
