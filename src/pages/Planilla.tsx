@@ -1,21 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { METHODS as PAY_METHODS, SERVICE_NAMES } from '../catalog'
+import { METHODS as PAY_METHODS } from '../catalog'
+import { WORK_ACTIVITIES } from '../work'
 import { amountOf, Field, Flash, Metrics, Tabs, Tag } from '../components/ui'
 import { count, hoursLabel, isoDate, longDate, money, monthTitle, shiftMonth } from '../format'
 import { attendanceOf, employeeOwed, round2, type WorkerPatch } from '../ops'
 import { LEGAL_BONUS, PAYROLL_RATES, averageCommission, laborLiability, payrollLine, payrollTotals, workersOf, type PayrollAdjust } from '../payroll'
 import { useStore } from '../store'
+import { dailyWork } from '../work'
 import type { User } from '../types'
 
 
 /** Servicios por los que puede ganar comisión fija: los del catálogo y los que se cobran aparte. */
-const RATE_SERVICES = [...SERVICE_NAMES.filter((name) => name !== 'Pet shop'), 'Recuperación de manto', 'Vacuna']
+const RATE_SERVICES = WORK_ACTIVITIES.map((item) => item.label)
 
 const pct = (value: number) => `${round2(value * 100)} %`
 
 export function Planilla() {
-  const [tab, setTab] = useState<'pago' | 'equipo' | 'pasivo' | 'historial'>('pago')
+  const [tab, setTab] = useState<'pago' | 'equipo' | 'actividades' | 'pasivo' | 'historial'>('pago')
   return (
     <section className="stack">
       <header className="page-head">
@@ -34,11 +36,12 @@ export function Planilla() {
         tabs={[
           { id: 'pago', label: 'Pago del mes' },
           { id: 'equipo', label: 'Salarios, comisiones y metas' },
+          { id: 'actividades', label: 'Actividades del día' },
           { id: 'pasivo', label: 'Pasivo laboral' },
           { id: 'historial', label: 'Historial' },
         ]}
       />
-      {tab === 'pago' ? <Run /> : tab === 'equipo' ? <Workers /> : tab === 'pasivo' ? <Liabilities /> : <History />}
+      {tab === 'pago' ? <Run /> : tab === 'equipo' ? <Workers /> : tab === 'actividades' ? <Activities /> : tab === 'pasivo' ? <Liabilities /> : <History />}
     </section>
   )
 }
@@ -367,6 +370,74 @@ function WorkerCard({ user, onSave }: { user: User; onSave: (patch: WorkerPatch)
         Guardar
       </button>
     </form>
+  )
+}
+
+function Activities() {
+  const { state } = useStore()
+  const [date, setDate] = useState(() => isoDate())
+  const rows = dailyWork(state.users, state.appointments, date)
+  const total = round2(rows.reduce((sum, row) => sum + row.total, 0))
+  return (
+    <div className="biz-stack">
+      <div className="biz-row" style={{ justifyContent: 'space-between' }}>
+        <Field label="Día">
+          <input type="date" value={date} max={isoDate()} onChange={(event) => setDate(event.target.value || isoDate())} />
+        </Field>
+        <Metrics items={[{ label: 'Comisión del día', value: money(total), detail: `${rows.length} ${rows.length === 1 ? 'trabajador' : 'trabajadores'}` }]} />
+      </div>
+      {rows.length === 0 ? (
+        <p className="empty">Ese día nadie firmó actividades en las fichas de egreso.</p>
+      ) : (
+        <div className="ledger">
+          <div className="table-wrap">
+            <table className="biz-table">
+              <thead>
+                <tr>
+                  <th>Trabajador</th>
+                  {WORK_ACTIVITIES.map((item) => (
+                    <th key={item.id} className="num">
+                      {item.label}
+                    </th>
+                  ))}
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.userId}>
+                    <td>
+                      <strong>{row.name}</strong>
+                      <small>
+                        {row.code} · {row.visits.map((visit) => `#${visit.folio} ${visit.petName}`).join(' · ')}
+                      </small>
+                    </td>
+                    {WORK_ACTIVITIES.map((item) => (
+                      <td key={item.id} className="num">
+                        {row.counts[item.id] || '—'}
+                      </td>
+                    ))}
+                    <td className="num">{money(row.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th>Total</th>
+                  {WORK_ACTIVITIES.map((item) => (
+                    <th key={item.id} className="num">
+                      {rows.reduce((sum, row) => sum + row.counts[item.id], 0) || '—'}
+                    </th>
+                  ))}
+                  <th className="num">{money(total)}</th>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+      <p className="hint">Cada número es una actividad firmada con el PIN en la ficha de egreso. El total usa la tarifa de cada trabajador. Si una tarifa está vacía, esa actividad cuenta pero suma Q0.</p>
+    </div>
   )
 }
 

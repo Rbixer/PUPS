@@ -479,6 +479,10 @@ type Store = {
   payDailyExpense: (input: { dailyId: string; amount?: number; method?: string }) => Result<Movement>
   createSettlement: (input: { to: string; slips: ops.SettlementSlip[]; note: string }) => Result<DepositSettlement>
   updateWorker: (id: string, patch: ops.WorkerPatch) => Result<User>
+  /** Guarda el PIN de un trabajador. El PIN no se queda en el navegador. */
+  setWorkerPin: (userId: string, pin: string) => Promise<string | null>
+  /** Firma con el PIN lo que se trabajó en una visita. */
+  signWork: (appointmentId: string, activities: string[], pin: string) => Promise<string | null>
   payPayroll: (input: { period: string; lines: PayrollLine[]; method: string; date: string }) => Result<PayrollRun>
   voidPayroll: (id: string) => Result<null>
   saveTask: (task: Omit<Task, 'createdAt'> & { createdAt?: string }) => Result<Task>
@@ -1104,6 +1108,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       payDailyExpense: (input) => run(['corte', 'gastos'], (current) => ops.payDailyExpense(current, input)),
       createSettlement: (input) => run(['corte', 'corte_depositos'], (current) => ops.createSettlement(current, { ...input, userId: currentUser?.id })),
       updateWorker: (id, patch) => run('planilla_salarios', (current) => ops.updateWorker(current, id, patch)),
+      setWorkerPin: async (userId, pin) => {
+        try {
+          const response = await request('POST', '/api/pin', { userId, pin })
+          if (response.status === 204) {
+            await engine.current?.loadPrivate()
+            return null
+          }
+          const body = (await response.json().catch(() => ({}))) as { error?: string }
+          return body.error ?? 'No se pudo guardar el PIN.'
+        } catch {
+          return OFFLINE
+        }
+      },
+      signWork: async (appointmentId, activities, pin) => {
+        try {
+          const response = await request('POST', '/api/work', { appointmentId, activities, pin })
+          const data = (await response.json().catch(() => ({}))) as { error?: string; state?: AppState }
+          if (!response.ok) return data.error ?? 'No se pudo firmar.'
+          if (data.state) {
+            server.current = data.state
+            rebase()
+          }
+          return null
+        } catch {
+          return OFFLINE
+        }
+      },
       payPayroll: (input) => run('planilla_pagar', (current) => ops.payPayroll(current, input)),
       voidPayroll: (id) => run('planilla_anular', (current) => ops.voidPayroll(current, id)),
       saveTask: (task) => run('tareas', (current) => ops.saveTask(current, task, currentUser?.id)),

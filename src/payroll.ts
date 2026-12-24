@@ -2,6 +2,7 @@ import { fold } from './inventoryImport'
 import { daysBetween, isoDate, parseIso } from './format'
 import { isGroomingCharge } from './grooming'
 import { round2 } from './ops'
+import { monthWorkPay } from './work'
 import type { AppState, Appointment, PayrollLine, Sale, User } from './types'
 
 /** Porcentajes de ley en Guatemala. Conviene confirmarlos con el contador cada año. */
@@ -111,18 +112,8 @@ export function payrollLine(user: User, appointments: Appointment[], period: str
   const counter = posGroomingFor(user, sales, period)
   const servicesBase = round2(done.reduce((sum, item) => sum + item.cost, 0) + counter.reduce((sum, item) => sum + item.amount, 0))
   const commissionRate = user.commissionRate ?? 0
-  const rates = user.serviceRates
-  const posFixed = (sales ?? []).reduce((total, sale) => {
-    if (sale.status === 'anulada' || !sale.date.startsWith(period)) return total
-    return (
-      total +
-      sale.lines.reduce((sum, line) => {
-        const mine = (user.employeeCode && line.employeeCode === user.employeeCode) || (line.employeeId && line.employeeId === user.id)
-        return mine ? sum + serviceRate(rates, line.name) * Math.max(0, line.qty) : sum
-      }, 0)
-    )
-  }, 0)
-  const commissionFixed = round2(done.reduce((sum, item) => sum + serviceRate(rates, item.service), 0) + posFixed)
+  const signed = monthWorkPay(user, appointments, period)
+  const commissionFixed = signed.amount
   const soldCounter = (sales ?? [])
     .filter((item) => item.userId === user.id && item.status !== 'anulada' && !item.employeeId && item.date.startsWith(period))
     .reduce((sum, item) => sum + item.total, 0)

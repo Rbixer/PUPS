@@ -5,6 +5,7 @@ import { clockTime, count, hoursLabel, isoDate, longDate, money, monthTitle, new
 import { attendanceOf, elapsedHours, openShift, overtimeHours, SHIFT_HOURS, shiftHours } from '../ops'
 import { behindGoal, goalProgress, workersOf, type GoalProgress } from '../payroll'
 import { useStore } from '../store'
+import { dailyWork, WORK_ACTIVITIES } from '../work'
 import type { Attendance, User } from '../types'
 
 const fullName = (user: Pick<User, 'name' | 'lastName'>) => [user.name, user.lastName].filter(Boolean).join(' ')
@@ -33,9 +34,32 @@ export function Asistencia() {
         <ClockCard />
         <MyGoals />
       </div>
+      <MyWork />
       <MyMonth />
       {team ? <Team /> : null}
     </section>
+  )
+}
+
+function MyWork() {
+  const { state, currentUser } = useStore()
+  const today = isoDate()
+  const row = currentUser ? dailyWork(state.users, state.appointments, today).find((item) => item.userId === currentUser.id) : undefined
+  if (!currentUser?.employeeCode) return null
+  return (
+    <div className="ledger">
+      <header className="module-bar">
+        <h2>Lo que firmaste hoy</h2>
+        <span>{row ? money(row.total) : money(0)}</span>
+      </header>
+      {row ? (
+        <p className="hint">
+          {WORK_ACTIVITIES.filter((item) => row.counts[item.id]).map((item) => `${item.label}: ${row.counts[item.id]}`).join(' · ')}
+        </p>
+      ) : (
+        <p className="empty">Todavía no firmaste actividades hoy. Se firman en la ficha de egreso, debajo de Comportamiento.</p>
+      )}
+    </div>
   )
 }
 

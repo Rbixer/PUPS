@@ -67,12 +67,14 @@ function fullName(user: Pick<User, 'name' | 'lastName'>) {
 }
 
 export function Trabajadores() {
-  const { state, addUser, updateUser, toggleUser } = useStore()
+  const { state, setWorkerPin, addUser, updateUser, toggleUser } = useStore()
   const [error, setError] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<Draft>(emptyDraft)
   const [busy, setBusy] = useState(false)
   const [access, setAccess] = useState<{ role: Role; permissions: Permission[] }>({ role: 'Trabajador', permissions: defaultsFor('Trabajador') })
+  const [pin, setPin] = useState('')
+  const [pinNote, setPinNote] = useState('')
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null)
   const workers = state.users
     .filter((item) => item.employeeCode)
@@ -326,6 +328,27 @@ export function Trabajadores() {
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear trabajador'}
         </button>
+        {editingId ? (
+          <div className="team-fields">
+            <Field label="PIN para firmar comisiones">
+              <input className="num" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} placeholder={state.users.find((item) => item.id === editingId)?.pinSet ? 'PIN ya asignado; escribe uno nuevo para cambiarlo' : '3 a 6 números'} onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} />
+            </Field>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={pin.length < 3}
+              onClick={() => {
+                void setWorkerPin(editingId, pin).then((problem) => {
+                  setPinNote(problem ?? 'PIN guardado. El trabajador lo usa al firmar la ficha de egreso.')
+                  if (!problem) setPin('')
+                })
+              }}
+            >
+              Guardar PIN
+            </button>
+            {pinNote ? <p className="hint">{pinNote}</p> : null}
+          </div>
+        ) : null}
         {editingId ? (
           <button
             type="button"

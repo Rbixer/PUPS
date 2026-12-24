@@ -11,6 +11,7 @@ import { BEHAVIOR_AREAS, EGRESO_GROUPS, EGRESO_ITEMS, GROOMING_PACKAGES, INGRESO
 import { shrinkImage } from '../image'
 import type { Appointment, BehaviorArea, CheckItem, GroomingPackage, GroomingReport, Mark } from '../types'
 import { applyPlan, priceFor, type PlanId } from '../visit'
+import { WORK_ACTIVITIES, workLabel } from '../work'
 
 type Draft = {
   clientName: string
@@ -107,7 +108,13 @@ export function Constancia({
   /** Devuelve el motivo si no se pudo guardar. */
   onSave: (patch: Partial<Appointment>) => string | null
 }) {
-  const { allows } = useStore()
+  const { allows, signWork, state } = useStore()
+  const live = state.appointments.find((item) => item.id === appointment.id) ?? appointment
+  const [picked, setPicked] = useState<string[]>([])
+  const [pin, setPin] = useState('')
+  const [workNote, setWorkNote] = useState('')
+  const [workError, setWorkError] = useState('')
+  const [signing, setSigning] = useState(false)
   const [draft, setDraft] = useState<Draft>(() => fromAppointment(appointment))
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -595,6 +602,75 @@ export function Constancia({
               ))}
             </div>
           </section>
+
+          {live.status === 'cancelada' ? null : (
+          <section className="report-block no-print work-sign">
+            <h3>¿Qué trabajaste hoy?</h3>
+            <p className="hint">Interno: el cliente no lo ve y no sale impreso. Marca lo que hiciste y firma con tu PIN para que la comisión quede a tu nombre.</p>
+            {(live.work ?? []).length ? (
+              <ul className="work-signed">
+                {(live.work ?? []).map((log) => (
+                  <li key={log.userId}>
+                    <strong>{log.name}</strong> · {log.employeeCode} · {log.activities.map((id) => workLabel(id)).join(', ')}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="work-picks" role="group" aria-label="Actividades">
+              {WORK_ACTIVITIES.map((item) => {
+                const on = picked.includes(item.id)
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm'}
+                    onClick={() => setPicked((current) => (current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="work-pin">
+              <Field label="PIN del trabajador">
+                <input
+                  className="num"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={pin}
+                  onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="3 a 6 números"
+                />
+              </Field>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={signing || picked.length === 0 || pin.length < 3}
+                onClick={() => {
+                  setSigning(true)
+                  setWorkError('')
+                  setWorkNote('')
+                  void signWork(live.id, picked, pin).then((problem) => {
+                    setSigning(false)
+                    setPin('')
+                    if (problem) setWorkError(problem)
+                    else setWorkNote('Firmado. La comisión quedó a nombre de quien puso el PIN.')
+                  })
+                }}
+              >
+                {signing ? 'Firmando…' : 'Firmar con PIN'}
+              </button>
+            </div>
+            {workNote ? <p className="banner">{workNote}</p> : null}
+            {workError ? (
+              <p className="form-error" role="alert">
+                {workError}
+              </p>
+            ) : null}
+          </section>
+          )}
 
           <section className="report-block">
             <h3>Observaciones o recomendaciones</h3>

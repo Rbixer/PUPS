@@ -817,3 +817,46 @@ describe('servidor', () => {
     expect(later.movements.some((item) => item.id === 'mov-reuso')).toBe(false)
   })
 })
+
+describe('firma de actividades con PIN', () => {
+  it('el PIN firma la ficha, la comisión queda en la cita y un guardado normal no puede inventarla', async () => {
+    const admin = await login('admin')
+    const state = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const visit = state.appointments.find((item) => item.status !== 'cancelada')
+    expect(visit).toBeTruthy()
+    if (!visit) return
+    const worker = { id: 'w-pin', name: 'LUIS', username: 'luis', role: 'Trabajador', active: true, employeeCode: '3003', permissions: ['fichas'] }
+    const withWorker = { ...state, users: [...state.users, worker] }
+    expect((await call('PUT', '/api/state', { base: state.revision, state: withWorker }, admin.token)).status).toBe(200)
+    expect((await call('POST', '/api/pin', { userId: worker.id, pin: '2468' }, admin.token)).status).toBe(204)
+    const beforeSign = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect((await call('POST', '/api/work', { appointmentId: visit.id, activities: ['corte', 'bano'], pin: '0000' }, admin.token)).status).toBe(401)
+    const signed = await call('POST', '/api/work', { appointmentId: visit.id, activities: ['corte', 'bano'], pin: '2468' }, admin.token)
+    expect(signed.status).toBe(200)
+    const after = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    const saved = after.appointments.find((item) => item.id === visit.id)
+    expect(saved?.work?.[0]?.userId).toBe(worker.id)
+    expect(saved?.work?.[0]?.activities).toEqual(['corte', 'bano'])
+    expect(after.revision).toBeGreaterThan(beforeSign.revision ?? 0)
+    expect(saved?.work?.[0]?.date).toBe(visit.date)
+    const forged = { ...after, appointments: after.appointments.map((item) => (item.id === visit.id ? { ...item, work: [] } : item)) }
+    expect((await call('PUT', '/api/state', { base: after.revision, state: forged }, admin.token)).status).toBe(200)
+    const kept = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect(kept.appointments.find((item) => item.id === visit.id)?.work).toHaveLength(1)
+    const dropped = { ...kept, appointments: kept.appointments.filter((item) => item.id !== visit.id) }
+    expect((await call('PUT', '/api/state', { base: kept.revision, state: dropped }, admin.token)).status).toBe(200)
+    const restoredVisit = (await call('GET', '/api/state', undefined, admin.token)).body as AppState
+    expect(restoredVisit.appointments.find((item) => item.id === visit.id)?.work).toHaveLength(1)
+    const rated = {
+      ...restoredVisit,
+      users: restoredVisit.users.map((item) => (item.id === worker.id ? { ...item, serviceRates: { Corte: 20 }, salesCommission: [{ from: 10000, amount: 200 }] } : item)),
+    }
+    expect((await call('PUT', '/api/state', { base: restoredVisit.revision, state: rated }, admin.token)).status).toBe(200)
+    const desk = await login('recepcion', 'NuevaClave2026')
+    const seen = (await call('GET', '/api/state', undefined, desk.token)).body as AppState
+    const hidden = seen.users.find((item) => item.id === worker.id)
+    expect(hidden?.serviceRates).toBeUndefined()
+    expect(hidden?.salesCommission).toBeUndefined()
+    expect(hidden?.salary).toBeUndefined()
+  })
+})

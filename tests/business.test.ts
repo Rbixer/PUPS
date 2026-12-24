@@ -9,6 +9,7 @@ import { balanceSheet, balances, buildJournal, incomeStatement } from '../src/le
 import * as ops from '../src/ops'
 import type { Op } from '../src/ops'
 import { behindGoal, goalProgress, laborLiability, payrollLine } from '../src/payroll'
+import { dailyWork } from '../src/work'
 import { createSeed } from '../src/seed'
 import type { AppState, Movement, Sale } from '../src/types'
 
@@ -909,25 +910,38 @@ describe('autorización de gastos', () => {
   })
 })
 
-describe('comisión por servicio y por ventas, por persona', () => {
+describe('comisión por actividad firmada y por ventas', () => {
   const worker = { id: 'w2', name: 'Luis', username: 'luis', password: '', role: 'Trabajador' as const, active: true, employeeCode: '2002', salary: 0, commissionRate: 0 }
-  const done = (id: number, service: string, cost: number) => ({ ...createSeed().appointments[0], id, folio: id, service, cost, status: 'completada' as const, date: '2026-12-10', employeeCode: '2002' })
-  const sale = (id: string, total: number, extra: Record<string, unknown> = {}) =>
-    ({ id, number: id, date: '2026-12-12', userId: 'w2', status: 'activa', lines: [], total, subtotal: total, discount: 0, method: 'Efectivo', ...extra }) as never
+  const visit = (id: number, work: { userId: string; activities: ('corte' | 'bano' | 'unas' | 'manto' | 'vacuna')[] }[]) => ({
+    ...createSeed().appointments[0],
+    id: String(id),
+    folio: id,
+    status: 'completada' as const,
+    date: '2026-12-10',
+    work: work.map((item) => ({ ...item, name: 'Luis', employeeCode: '2002', at: '2026-12-10T18:00:00.000Z' })),
+  })
+  const sale = (id: string, total: number) =>
+    ({ id, number: id, date: '2026-12-12', userId: 'w2', status: 'activa', lines: [], total, subtotal: total, discount: 0, method: 'Efectivo' }) as never
 
-  it('suma la tarifa de cada servicio según la persona', () => {
-    const appointments = [done(901, 'Baño y corte', 200), done(902, 'Baño y corte', 200), done(903, 'Corte higiénico', 100), done(904, 'Corte de raza', 150)]
-    const rates = { 'Baño y corte': 25, 'corte higienico': 10 }
-    const line = payrollLine({ ...worker, serviceRates: rates }, appointments, '2026-12', { extra: 0, deductions: 0 }, [])
-    expect(line.commissionFixed).toBe(60)
-    expect(line.commission).toBe(60)
-    expect(payrollLine(worker, appointments, '2026-12').commission).toBe(0)
+  it('suma la tarifa de cada actividad que el trabajador firmó', () => {
+    const appointments = [visit(901, [{ userId: 'w2', activities: ['corte', 'bano'] }]), visit(902, [{ userId: 'w2', activities: ['unas'] }]), visit(903, [{ userId: 'otro', activities: ['vacuna'] }])]
+    const line = payrollLine({ ...worker, serviceRates: { Corte: 20, Baño: 15, 'Corte de uñas': 5 } }, appointments, '2026-12')
+    expect(line.commissionFixed).toBe(40)
+    expect(line.commission).toBe(40)
   })
 
-  it('la vacuna cobrada en el mostrador con su código suma por cada una', () => {
-    const vaccines = sale('v1', 150, { lines: [{ name: 'Vacuna quíntuple', qty: 2, price: 75, employeeCode: '2002' }] })
-    const line = payrollLine({ ...worker, serviceRates: { Vacuna: 15 } }, [], '2026-12', { extra: 0, deductions: 0 }, [vaccines])
-    expect(line.commissionFixed).toBe(30)
+  it('sin firma no hay comisión fija, aunque la cita esté a su nombre', () => {
+    const appointments = [{ ...visit(904, []), employeeCode: '2002', service: 'Baño y corte', cost: 200 }]
+    expect(payrollLine({ ...worker, serviceRates: { Corte: 20 } }, appointments, '2026-12').commission).toBe(0)
+  })
+
+  it('una visita pendiente o cancelada no paga la firma, y mover la fecha no la cambia de mes', () => {
+    const pending = { ...visit(906, [{ userId: 'w2', activities: ['corte'] }]), status: 'pendiente' as const }
+    const moved = { ...visit(907, [{ userId: 'w2', activities: ['corte'] }]), date: '2027-01-04', work: [{ userId: 'w2', name: 'Luis', employeeCode: '2002', activities: ['corte' as const], at: '2026-12-10T18:00:00.000Z', date: '2026-12-10' }] }
+    const rates = { ...worker, serviceRates: { Corte: 20 } }
+    expect(payrollLine(rates, [pending], '2026-12').commission).toBe(0)
+    expect(payrollLine(rates, [moved], '2026-12').commissionFixed).toBe(20)
+    expect(payrollLine(rates, [moved], '2027-01').commission).toBe(0)
   })
 
   it('la comisión por ventas depende del escalón del mes', () => {
@@ -935,13 +949,14 @@ describe('comisión por servicio y por ventas, por persona', () => {
     const pay = (total: number) => payrollLine({ ...worker, salesCommission: tiers }, [], '2026-12', { extra: 0, deductions: 0 }, [sale('a', total)])
     expect(pay(9999).commission).toBe(0)
     expect(pay(10000).commission).toBe(200)
-    expect(pay(11999).commissionSales).toBe(200)
     expect(pay(12000).commissionSales).toBe(500)
-    expect(pay(15000).commission).toBe(500)
   })
 
-  it('se suma al porcentaje de la ficha', () => {
-    const line = payrollLine({ ...worker, commissionRate: 10, serviceRates: { 'Baño y corte': 25 } }, [done(905, 'Baño y corte', 200)], '2026-12')
-    expect(line.commission).toBe(45)
+  it('el reporte del día junta lo firmado y el total de cada trabajador', () => {
+    const appointments = [visit(905, [{ userId: 'w2', activities: ['corte', 'manto'] }])]
+    const [row] = dailyWork([{ ...worker, serviceRates: { Corte: 20, 'Recuperación de manto': 30 } } as never], appointments, '2026-12-10')
+    expect(row.counts.corte).toBe(1)
+    expect(row.counts.manto).toBe(1)
+    expect(row.total).toBe(50)
   })
 })

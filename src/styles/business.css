@@ -517,3 +517,9 @@
   body.cut-print .cut-sheet { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; border: 0; border-radius: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-inside: avoid; }
   body.cut-print .no-print { display: none !important; }
 }
+
+.work-sign { border: 1px dashed #c5d0e0; border-radius: 12px; padding: 14px; background: #f7f9fc; }
+.work-picks { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.work-pin { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.work-signed { margin: 8px 0; padding-left: 18px; }
+.work-signed li { margin: 2px 0; }

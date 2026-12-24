@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { allows, allowsAny, settingAllowed } from '../src/access'
 import { cleanSalesTiers, cleanServiceRates } from '../src/payroll'
+import { cleanActivities, cleanWorkLogs, takenActivities, workLabel } from '../src/work'
 import { BOOKABLE_SERVICES } from '../src/catalog'
 import { isoDate, longDate, MEDIA_LABEL, newId, normalizePhone, publicSiteContent } from '../src/format'
 import { auditIncoming, closedOn, nextFolio, placeOrder, settleExpenseAuths, voidSale, withCounters } from '../src/ops'
@@ -22,7 +23,7 @@ import {
 } from './fel'
 import { createSeed, DATA_VERSION } from '../src/seed'
 import { visibleCatalog } from '../src/shop'
-import type { Appointment, AppState, Attendance, Lead, Movement, Permission, User } from '../src/types'
+import type { Appointment, AppState, Attendance, Lead, Movement, Permission, User, WorkLog } from '../src/types'
 import { BOOKING_SLOTS, resolvePetCode, slotPassed, slotTaken, visitMinutes } from '../src/visit'
 import {
   appendOutbound,
@@ -46,7 +47,7 @@ import {
 import { createPushStore, notifyWhatsApp, readDeviceSubscription } from './push'
 
 type Session = { userId: string; expires: number; remember: boolean }
-type Auth = { passwords: Record<string, string>; sessions: Record<string, Session>; mustChange?: Record<string, true> }
+type Auth = { passwords: Record<string, string>; sessions: Record<string, Session>; mustChange?: Record<string, true>; pins?: Record<string, string> }
 type Lock = { count: number; strikes: number; until: number }
 
 const HOUR = 3_600_000
@@ -238,7 +239,7 @@ export function viewFor(user: User, state: AppState): AppState {
     ...base,
     users: pay
       ? base.users
-      : base.users.map(({ salary: _salary, bonus: _bonus, commissionRate: _rate, incentive: _incentive, salaryAdvance: _advance, workerExpense: _expense, ...item }) => item as User),
+      : base.users.map(({ salary: _salary, bonus: _bonus, commissionRate: _rate, incentive: _incentive, salaryAdvance: _advance, workerExpense: _expense, serviceRates: _rates, salesCommission: _sales, ...item }) => item as User),
     ...(pay ? {} : { payrolls: [] }),
     ...(buy ? {} : { purchases: [], suppliers: [], fixedCosts: [] }),
     ...(buy || pay ? {} : { payables: [] }),
@@ -359,7 +360,7 @@ export function createApi(dataDir = path.resolve('data')) {
 
   function loadAuth(): Auth {
     const raw = readJson<Auth>(authFile)
-    return { passwords: raw?.passwords ?? {}, sessions: raw?.sessions ?? {}, mustChange: raw?.mustChange ?? {} }
+    return { passwords: raw?.passwords ?? {}, sessions: raw?.sessions ?? {}, mustChange: raw?.mustChange ?? {}, pins: raw?.pins ?? {} }
   }
 
   function saveAuth(auth: Auth) {
@@ -468,6 +469,21 @@ export function createApi(dataDir = path.resolve('data')) {
         ),
       }
     }
+    // PIN inicial de Isabella (123) y Hugo (321). Solo si todavía no tienen uno; después se cambia en su perfil.
+    const authPins = loadAuth()
+    authPins.pins = authPins.pins ?? {}
+    let pinsChanged = false
+    for (const user of state.users) {
+      if (!user.employeeCode || authPins.pins[user.id]) continue
+      const pin = /^isabella\b/i.test(user.name) ? '123' : /^hugo\b/i.test(user.name) ? '321' : ''
+      if (!pin) continue
+      authPins.pins[user.id] = hashSecret(pin)
+      pinsChanged = true
+    }
+    if (pinsChanged) {
+      saveAuth(authPins)
+      state = { ...state, users: state.users.map((user) => (authPins.pins?.[user.id] ? { ...user, pinSet: true } : user)) }
+    }
     const pending = state.users.filter((user) => typeof user.password === 'string' && user.password)
     if (pending.length === 0) return state
     const auth = loadAuth()
@@ -572,6 +588,8 @@ export function createApi(dataDir = path.resolve('data')) {
       const auth = loadAuth()
       let adopted = false
       users = incoming.users.map(({ password, ...rest }) => {
+        const previous = current.users.find((item) => item.id === rest.id)
+        rest = { ...rest, pinSet: previous?.pinSet }
         if (typeof password === 'string' && (HASH.test(password) || password.startsWith('scrypt$')) && !auth.passwords[rest.id]) {
           auth.passwords[rest.id] = password
           adopted = true
@@ -636,6 +654,30 @@ export function createApi(dataDir = path.resolve('data')) {
     merged.expenseAuths = settled.expenseAuths
     merged.movements = lockClosedDays(current, settled.movements)
     if (!allows(user, 'asistencia_equipo')) merged.attendance = limitAttendance(user, current, incoming.attendance)
+    // Lo firmado con PIN solo lo escribe el servidor. Un respaldo sí puede restaurarlo.
+    {
+      const before = byId(current.appointments)
+      const restore = allows(user, 'respaldo')
+      const kept = merged.appointments.map((item) => {
+        const previous = before.get(item.id)
+        if (!previous) {
+          const { work: _work, ...rest } = item
+          return rest
+        }
+        if (previous.work?.length) return { ...item, work: previous.work }
+        if (restore) {
+          const restored = cleanWorkLogs(item.work)
+          if (restored.length) return { ...item, work: restored }
+        }
+        const { work: _work, ...rest } = item
+        return rest
+      })
+      const present = new Set(kept.map((item) => item.id))
+      for (const previous of current.appointments) {
+        if (previous.work?.length && !present.has(previous.id)) kept.push(previous)
+      }
+      merged.appointments = kept
+    }
     if (!allows(user, 'costos')) {
       const before = byId(current.appointments)
       merged.appointments = merged.appointments.map((item) => {
@@ -739,6 +781,82 @@ export function createApi(dataDir = path.resolve('data')) {
     for (const [other, session] of Object.entries(auth.sessions)) if (session.userId === userId && other !== key) delete auth.sessions[other]
     saveAuth(auth)
     send(response, 204)
+  }
+
+
+  async function setPin(request: IncomingMessage, response: ServerResponse) {
+    const { user } = requireUser(request)
+    if (!allows(user, 'equipo') && !allows(user, 'planilla_salarios')) throw new HttpError(403, 'No tienes permiso para asignar el PIN.')
+    const body = await readJsonBody<{ userId?: string; pin?: string }>(request, PUBLIC_LIMIT)
+    const userId = text(body.userId, 80)
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : ''
+    if (!/^\d{3,6}$/.test(pin)) throw new HttpError(400, 'El PIN debe tener de 3 a 6 números.')
+    const state = readState()
+    const target = state.users.find((item) => item.id === userId && item.active && item.employeeCode)
+    if (!target) throw new HttpError(400, 'Ese trabajador no existe o no tiene código.')
+    const auth = loadAuth()
+    auth.pins = auth.pins ?? {}
+    if (Object.entries(auth.pins).some(([id, stored]) => id !== userId && verifySecret(stored, pin))) {
+      throw new HttpError(400, 'Ese PIN ya lo usa otro trabajador. Elige otro.')
+    }
+    auth.pins[userId] = hashSecret(pin)
+    saveAuth(auth)
+    if (!target.pinSet) {
+      const fresh = readState()
+      commit({ ...fresh, users: fresh.users.map((item) => (item.id === userId ? { ...item, pinSet: true } : item)) }, fresh)
+    }
+    send(response, 204)
+  }
+
+  async function signWork(request: IncomingMessage, response: ServerResponse) {
+    const { user } = requireUser(request)
+    if (!allowsAny(user, ['fichas', 'egresos', 'constancias', 'citas'])) throw new HttpError(403, 'No tienes permiso para firmar la ficha.')
+    const body = await readJsonBody<{ appointmentId?: string; activities?: unknown; pin?: string }>(request, PUBLIC_LIMIT)
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : ''
+    const activities = cleanActivities(body.activities)
+    if (activities.length === 0) throw new HttpError(400, 'Marca al menos una actividad.')
+    const lockKey = `pin|${clientIp(request)}`
+    const lock = locks.get(lockKey)
+    const now = Date.now()
+    if (lock && lock.until > now) throw new HttpError(429, `Demasiados intentos. Espera ${Math.ceil((lock.until - now) / 1000)} s.`)
+    const state = readState()
+    const auth = loadAuth()
+    const worker = state.users.find((item) => item.active && item.employeeCode && auth.pins?.[item.id] && verifySecret(auth.pins[item.id], pin))
+    if (!worker || !pin) {
+      const next = lock ?? { count: 0, strikes: 0, until: 0 }
+      next.count += 1
+      if (next.count >= MAX_TRIES) {
+        next.strikes += 1
+        next.count = 0
+        next.until = now + Math.min(15 * 60_000, 60_000 * 2 ** (next.strikes - 1))
+      }
+      locks.set(lockKey, next)
+      throw new HttpError(401, 'PIN incorrecto.')
+    }
+    locks.delete(lockKey)
+    const appointment = state.appointments.find((item) => item.id === text(body.appointmentId, 80))
+    if (!appointment) throw new HttpError(404, 'Esa visita ya no existe.')
+    if (appointment.status === 'cancelada') throw new HttpError(400, 'Una visita cancelada no genera comisión.')
+    const taken = takenActivities(appointment, worker.id)
+    const clash = activities.find((id) => taken.has(id))
+    if (clash) throw new HttpError(400, `${workLabel(clash)} ya lo firmó otro trabajador en esta visita.`)
+    const log: WorkLog = {
+      userId: worker.id,
+      name: [worker.name, worker.lastName].filter(Boolean).join(' '),
+      employeeCode: worker.employeeCode ?? '',
+      activities,
+      at: new Date().toISOString(),
+      date: appointment.date,
+    }
+    const work = [...(appointment.work ?? []).filter((item) => item.userId !== worker.id), log]
+    const saved = commit(
+      {
+        ...state,
+        appointments: state.appointments.map((item) => (item.id === appointment.id ? { ...item, work } : item)),
+      },
+      state,
+    )
+    send(response, 200, { revision: saved.revision, state: viewFor(user, saved) })
   }
 
   function publicData() {
@@ -902,8 +1020,9 @@ export function createApi(dataDir = path.resolve('data')) {
   }
 
   async function putState(request: IncomingMessage, response: ServerResponse) {
-    const { user, state: current } = requireUser(request)
+    const { user } = requireUser(request)
     const body = await readJsonBody<{ base?: number; state?: AppState }>(request, PRIVATE_LIMIT)
+    const current = readState()
     if (!body.state) throw new HttpError(400, 'Faltan los datos.')
     if (body.base !== (current.revision ?? 0)) {
       send(response, 409, { state: viewFor(user, current) })
@@ -959,6 +1078,8 @@ export function createApi(dataDir = path.resolve('data')) {
       return send(response, 204)
     }
     if (at === '/api/password' && method === 'POST') return changePassword(request, response)
+    if (at === '/api/pin' && method === 'POST') return setPin(request, response)
+    if (at === '/api/work' && method === 'POST') return signWork(request, response)
     if (at === '/api/state' && method === 'GET') {
       const { user, state } = requireUser(request)
       const since = Number(url.searchParams.get('since'))

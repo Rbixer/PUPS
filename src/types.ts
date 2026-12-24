@@ -91,6 +91,19 @@ export type GroomingReport = {
 
 export type BehaviorArea = 'bano' | 'secado' | 'corte' | 'unas'
 
+export type WorkId = 'corte' | 'bano' | 'unas' | 'manto' | 'vacuna'
+
+/** Lo que un trabajador firmó con su PIN en la ficha de egreso. Lo escribe solo el servidor. */
+export type WorkLog = {
+  userId: string
+  name: string
+  employeeCode: string
+  activities: WorkId[]
+  at: string
+  /** Fecha de la visita al firmar. No cambia si después mueven la cita. */
+  date?: string
+}
+
 export type User = {
   id: string
   name: string
@@ -111,8 +124,10 @@ export type User = {
   salary?: number
   /** Porcentaje de «Otros (comisiones)» sobre los servicios del mes. */
   commissionRate?: number
-  /** Q que gana por cada servicio hecho, según el nombre del servicio (corte, baño, vacuna…). */
+  /** Q que gana por cada actividad firmada: Corte, Baño, Corte de uñas, Recuperación de manto, Vacunas. */
   serviceRates?: Record<string, number>
+  /** Si ya tiene PIN para firmar lo que trabajó. El PIN en sí no sale del servidor. */
+  pinSet?: boolean
   /** Comisión mensual por ventas de mostrador: el escalón más alto que alcance. */
   salesCommission?: { from: number; amount: number }[]
   /** Bonificación decreto 37-2000. Si falta, Q250. No lleva IGSS. */
@@ -209,6 +224,8 @@ export type Appointment = {
   employeeCode?: string
   employeeId?: string
   report?: GroomingReport
+  /** Actividades firmadas con PIN. Interno: no sale en la constancia del cliente. */
+  work?: WorkLog[]
   /** Foto de cómo llegó. Si falta, se usa la de la constancia. */
   beforePhoto?: string
   /** Foto de cómo salió. Si falta, se usa la de la constancia. */
