@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { METHODS as PAY_METHODS } from '../catalog'
+import { METHODS as PAY_METHODS, SERVICE_NAMES } from '../catalog'
 import { amountOf, Field, Flash, Metrics, Tabs, Tag } from '../components/ui'
 import { count, hoursLabel, isoDate, longDate, money, monthTitle, shiftMonth } from '../format'
 import { attendanceOf, employeeOwed, round2, type WorkerPatch } from '../ops'
@@ -35,7 +35,12 @@ export function Planilla() {
           { id: 'historial', label: 'Historial' },
         ]}
       />
-      {tab === 'pago' ? <Run /> : tab === 'equipo' ? <Workers /> : tab === 'pasivo' ? <Liabilities /> : <History />}
+      {tab === 'pago' ? <Run /> : tab === 'equipo' ? (
+        <>
+          <ServiceRates />
+          <Workers />
+        </>
+      ) : tab === 'pasivo' ? <Liabilities /> : <History />}
     </section>
   )
 }
@@ -55,7 +60,7 @@ function Run() {
     const deductions = amountOf(deductionText(id)) || 0
     return { extra: amountOf(adjust[id]?.extra ?? '') || 0, deductions, purchases: Math.min(owed[id] ?? 0, deductions) }
   }
-  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id), state.sales))
+  const lines = paid ? paid.lines : workers.map((user) => payrollLine(user, state.appointments, period, adjustOf(user.id), state.sales, state.settings.serviceCommissions))
   const totals = payrollTotals(lines)
   const setField = (id: string, key: 'extra' | 'deductions', value: string) =>
     setAdjust((current) => ({ ...current, [id]: { extra: current[id]?.extra ?? '', deductions: deductionText(id), [key]: value } }))
@@ -123,7 +128,7 @@ function Run() {
                     <td>
                       <strong>{line.name}</strong>
                       <small>
-                        {line.code} · {count(line.services, 'servicio', 'servicios')} por {money(line.servicesBase)} al {line.commissionRate} %
+                        {line.code} · {count(line.services, 'servicio', 'servicios')} por {money(line.servicesBase)} al {line.commissionRate} %{line.commissionFixed ? ` + ${money(line.commissionFixed)} por tarifa de servicio` : ''}
                       </small>
                       {line.purchases ? <small>Incluye {money(line.purchases)} de compras en tienda</small> : null}
                     </td>
@@ -232,6 +237,57 @@ function Run() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Lo que gana el trabajador por cada servicio hecho; igual para todos. */
+function ServiceRates() {
+  const { state, allows, updateSettings } = useStore()
+  const saved = state.settings.serviceCommissions ?? {}
+  const names = SERVICE_NAMES.filter((name) => name !== 'Pet shop')
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(names.map((name) => [name, saved[name] ? String(saved[name]) : ''])))
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const save = () => {
+    const next: Record<string, number> = {}
+    for (const name of names) {
+      const raw = values[name]?.trim()
+      if (!raw) continue
+      const value = amountOf(raw)
+      if (!Number.isFinite(value) || value < 0 || value > 10000) {
+        setError(`Revisa la comisión de ${name}.`)
+        setNotice('')
+        return
+      }
+      if (value > 0) next[name] = round2(value)
+    }
+    updateSettings({ serviceCommissions: next })
+    setError('')
+    setNotice('Comisiones por servicio guardadas. Aplican a los servicios completados del mes que aún no se paga.')
+  }
+  return (
+    <div className="biz-form">
+      <header className="module-bar">
+        <h3>Comisión por servicio</h3>
+        <span>Q por cada servicio hecho · igual para todos</span>
+      </header>
+      <Flash error={error} notice={notice} />
+      <fieldset className="plain-fieldset" disabled={!allows('planilla_salarios')}>
+        <div className="team-fields">
+          {names.map((name) => (
+            <Field key={name} label={`${name} (Q)`}>
+              <input className="num" inputMode="decimal" placeholder="0" value={values[name] ?? ''} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} />
+            </Field>
+          ))}
+        </div>
+        <p className="hint">
+          Cada vez que un trabajador completa un servicio (o lo cobra en el punto de venta con su código), gana esa cantidad. Se suma al porcentaje que tenga en su ficha y entra en la planilla del mes.
+        </p>
+        <button type="button" className="btn btn-primary" onClick={save}>
+          Guardar comisiones
+        </button>
+      </fieldset>
     </div>
   )
 }

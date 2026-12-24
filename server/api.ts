@@ -593,7 +593,12 @@ export function createApi(dataDir = path.resolve('data')) {
     for (const key of new Set([...Object.keys(current.settings), ...Object.keys(proposed)])) {
       if (!settingAllowed(user, key)) continue
       if (proposed[key] === undefined) delete settings[key]
-      else if (key === 'fel') {
+      else if (key === 'serviceCommissions') {
+        const rates = proposed[key]
+        const valid = rates && typeof rates === 'object' && !Array.isArray(rates) && Object.entries(rates).every(([name, value]) => name.length <= 80 && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 10000)
+        if (!valid) throw new HttpError(400, 'Las comisiones por servicio no son válidas.')
+        settings[key] = rates
+      } else if (key === 'fel') {
         const emitter = cleanFelEmitter(proposed[key] as Record<string, string>)
         if (!emitter) throw new HttpError(400, 'Los datos fiscales del emisor no son válidos.')
         settings[key] = emitter

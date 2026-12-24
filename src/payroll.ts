@@ -1,3 +1,4 @@
+import { fold } from './inventoryImport'
 import { daysBetween, isoDate, parseIso } from './format'
 import { isGroomingCharge } from './grooming'
 import { round2 } from './ops'
@@ -18,6 +19,15 @@ export const LEGAL_BONUS = 250
 
 /** `purchases` es lo que se descuenta por compras del trabajador; ya va incluido en `deductions`. */
 export type PayrollAdjust = { extra: number; deductions: number; purchases?: number }
+
+/** Tarifa fija de un servicio según su nombre; 0 si no tiene. */
+export function serviceRate(rates: Record<string, number> | undefined, name: string) {
+  if (!rates) return 0
+  const wanted = fold(name)
+  const key = Object.keys(rates).find((item) => fold(item) === wanted)
+  const value = key ? Number(rates[key]) : 0
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
 
 export function workersOf(users: User[]) {
   return users.filter((item) => item.active && item.employeeCode)
@@ -44,7 +54,7 @@ export function workedShare(hiredAt: string | undefined, period: string) {
 
 /** Grooming cobrado en el punto de venta con el código de este trabajador. El descuento de la venta se reparte entre sus líneas. */
 export function posGroomingFor(user: User, sales: Sale[] | undefined, period: string) {
-  const rows: { amount: number }[] = []
+  const rows: { amount: number; name: string }[] = []
   for (const sale of sales ?? []) {
     if (sale.status === 'anulada' || !sale.date.startsWith(period)) continue
     const subtotal = round2(sale.lines.reduce((sum, line) => sum + line.qty * line.price, 0))
@@ -54,20 +64,21 @@ export function posGroomingFor(user: User, sales: Sale[] | undefined, period: st
       if (!mine) continue
       const gross = round2(line.qty * line.price)
       const share = subtotal > 0 ? ((sale.discount || 0) * gross) / subtotal : 0
-      rows.push({ amount: round2(Math.max(0, gross - share)) })
+      rows.push({ amount: round2(Math.max(0, gross - share)), name: line.name })
     }
   }
   return rows
 }
 
-export function payrollLine(user: User, appointments: Appointment[], period: string, adjust: PayrollAdjust = { extra: 0, deductions: 0 }, sales: Sale[] = []): PayrollLine {
+export function payrollLine(user: User, appointments: Appointment[], period: string, adjust: PayrollAdjust = { extra: 0, deductions: 0 }, sales: Sale[] = [], serviceRates?: Record<string, number>): PayrollLine {
   const share = workedShare(user.hiredAt, period)
   const salary = round2((user.salary ?? 0) * share)
   const done = servicesFor(user, appointments, period)
   const counter = posGroomingFor(user, sales, period)
   const servicesBase = round2(done.reduce((sum, item) => sum + item.cost, 0) + counter.reduce((sum, item) => sum + item.amount, 0))
   const commissionRate = user.commissionRate ?? 0
-  const commission = round2((servicesBase * commissionRate) / 100)
+  const commissionFixed = round2(done.reduce((sum, item) => sum + serviceRate(serviceRates, item.service), 0) + counter.reduce((sum, item) => sum + serviceRate(serviceRates, item.name), 0))
+  const commission = round2((servicesBase * commissionRate) / 100 + commissionFixed)
   const incentive = round2(Math.max(0, (user.incentive ?? 0) * share))
   const bonus = round2(salary > 0 || commission > 0 || incentive > 0 ? (user.bonus ?? LEGAL_BONUS) * share : 0)
   const extra = round2(Math.max(0, adjust.extra || 0))
@@ -91,6 +102,7 @@ export function payrollLine(user: User, appointments: Appointment[], period: str
     servicesBase,
     services: done.length + counter.length,
     commissionRate,
+    ...(commissionFixed ? { commissionFixed } : {}),
     commission,
     bonus,
     incentive,

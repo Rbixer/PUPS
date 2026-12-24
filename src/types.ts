@@ -471,6 +471,8 @@ export type PayrollLine = {
   servicesBase: number
   services: number
   commissionRate: number
+  /** De la comisión, lo que vino de la tarifa fija por servicio. */
+  commissionFixed?: number
   commission: number
   bonus: number
   /** Bonificación incentivo del mes. */
@@ -680,6 +682,8 @@ export type Settings = {
   productCategories?: string[]
   /** Cuentas donde se depositan las boletas del corte. */
   bankAccounts?: BankAccount[]
+  /** Comisión fija en quetzales que gana el trabajador por cada servicio hecho, según el nombre del servicio. */
+  serviceCommissions?: Record<string, number>
   /** Datos fiscales del emisor. Las llaves de INFILE van en el servidor, no aquí. */
   fel?: FelEmitter
 }

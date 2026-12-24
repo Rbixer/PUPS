@@ -908,3 +908,25 @@ describe('autorización de gastos', () => {
     expect(over.expenseAuths[0].status).toBe('pendiente')
   })
 })
+
+describe('comisión fija por servicio', () => {
+  const worker = { id: 'w2', name: 'Luis', username: 'luis', password: '', role: 'Trabajador' as const, active: true, employeeCode: '2002', salary: 0, commissionRate: 0 }
+  const done = (id: number, service: string, cost: number) => ({ ...createSeed().appointments[0], id, folio: id, service, cost, status: 'completada' as const, date: '2026-12-10', employeeCode: '2002' })
+
+  it('suma una tarifa por cada servicio hecho, igual para todos', () => {
+    const appointments = [done(901, 'Baño y corte', 200), done(902, 'Baño y corte', 200), done(903, 'Corte higiénico', 100), done(904, 'Corte de raza', 150)]
+    const line = payrollLine(worker, appointments, '2026-12', { extra: 0, deductions: 0 }, [], { 'Baño y corte': 25, 'corte higienico': 10 })
+    expect(line.commissionFixed).toBe(60)
+    expect(line.commission).toBe(60)
+    expect(line.services).toBe(4)
+  })
+
+  it('se suma al porcentaje de la ficha y sin tarifas todo sigue igual', () => {
+    const appointments = [done(905, 'Baño y corte', 200)]
+    const withBoth = payrollLine({ ...worker, commissionRate: 10 }, appointments, '2026-12', { extra: 0, deductions: 0 }, [], { 'Baño y corte': 25 })
+    expect(withBoth.commission).toBe(45)
+    const none = payrollLine({ ...worker, commissionRate: 10 }, appointments, '2026-12')
+    expect(none.commission).toBe(20)
+    expect(none.commissionFixed).toBeUndefined()
+  })
+})
