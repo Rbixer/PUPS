@@ -2260,12 +2260,15 @@ export type DepositDay = {
 }
 
 /** La suma de los días. Cada cierre es de un solo día; aquí se junta lo que falta depositar. */
-export function depositRollup(state: Pick<AppState, 'movements' | 'deposits' | 'cashCloses'>, today = isoDate()): { rows: DepositDay[]; sold: number; toDeposit: number } {
+export function depositRollup(state: Pick<AppState, 'movements' | 'deposits' | 'cashCloses'> & Pick<Partial<AppState>, 'settlementOpenings' | 'settlements'>, today = isoDate()): { rows: DepositDay[]; sold: number; toDeposit: number } {
+  // Si hay saldo inicial, el acumulado arranca ahí: lo anterior a esa fecha ya no cuenta.
+  const base = state.settlementOpenings?.[0]
+  const start = base?.date ?? ''
   const dates = new Set<string>()
-  for (const item of state.movements) if (item.date <= today) dates.add(item.date)
-  for (const item of state.deposits ?? []) if (item.date <= today) dates.add(item.date)
-  for (const item of state.cashCloses ?? []) if (item.date <= today) dates.add(item.date)
-  let accumulated = 0
+  for (const item of state.movements) if (start <= item.date && item.date <= today) dates.add(item.date)
+  for (const item of state.deposits ?? []) if (start <= item.date && item.date <= today) dates.add(item.date)
+  for (const item of state.cashCloses ?? []) if (start <= item.date && item.date <= today) dates.add(item.date)
+  let accumulated = base ? round2(base.servicios + base.ventas) : 0
   const rows = [...dates].sort().map((date) => {
     const summary = cashSummary(state.movements, date, 0, { deposits: state.deposits })
     const toDeposit = round2(summary.cashIn - summary.cashOut)
@@ -2290,8 +2293,9 @@ export function cashOnHand(state: AppState, today = isoDate()) {
 
 /** Cobrado desde el día siguiente al último depósito, para saber qué cubre el próximo. */
 export function sinceDeposit(state: AppState, today = isoDate()) {
-  const last = [...(state.deposits ?? [])].sort((a, b) => b.date.localeCompare(a.date))[0]
-  const first = state.movements.reduce((min, item) => (item.date < min ? item.date : min), today)
+  const start = state.settlementOpenings?.[0]?.date ?? ''
+  const last = [...(state.deposits ?? [])].filter((item) => item.date >= start).sort((a, b) => b.date.localeCompare(a.date))[0]
+  const first = start || state.movements.reduce((min, item) => (item.date < min ? item.date : min), today)
   const from = last ? addDays(last.date, 1) : first
   const movements = state.movements.filter((item) => from <= item.date && item.date <= today)
   return { last, from, split: cashSplit(movements) }

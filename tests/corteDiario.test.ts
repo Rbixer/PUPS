@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { dailyCutFigures } from '../src/dailyCut'
 import { dailyCutPdf, settlementPdf } from '../src/constanciaPdf'
+import { openCashDays } from '../src/alerts'
 import { isoDate } from '../src/format'
 import * as ops from '../src/ops'
 import type { Op } from '../src/ops'
@@ -288,5 +289,16 @@ describe('saldo inicial del cuadre', () => {
     const later = { ...state, settlements: [{ id: 's', number: 1, from: '2026-12-23', to: '2026-12-23', days: [], toDeposit: 1980, deposited: 1980, gap: 0, depositIds: [], note: '', by: 'u', at: '' }] }
     expect(ops.pendingSettlement(later, '2026-12-24').toDeposit).toBe(0)
     expect(ops.pendingSettlement(later, '2026-12-24').from).toBe('2026-12-24')
+  })
+})
+
+describe('nada anterior al saldo inicial cuenta', () => {
+  it('el efectivo acumulado y los cortes pendientes arrancan el 23', () => {
+    const mk = (id: string, date: string, amount: number): Movement => ({ id, type: 'ingreso', date, concept: 'Cobro', amount, method: 'Efectivo', notes: '', document: '', folio: 1 })
+    const state: AppState = { ...createSeed(), movements: [mk('a', '2026-12-10', 500), mk('b', '2026-12-23', 100)], cashCloses: [], deposits: [], settlements: [], settlementOpenings: [{ id: 'op', date: '2026-12-23', servicios: 1735, ventas: 245 }] }
+    expect(ops.depositRollup(state, '2026-12-24').toDeposit).toBe(2080)
+    expect(ops.cashOnHand(state, '2026-12-24')).toBe(2080)
+    expect(ops.sinceDeposit(state, '2026-12-24').from).toBe('2026-12-23')
+    expect(openCashDays(state, '2026-12-24')).toEqual(['2026-12-23'])
   })
 })

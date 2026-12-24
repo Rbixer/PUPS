@@ -33,9 +33,10 @@ function needsClose(item: AppState['movements'][number]) {
 }
 
 /** Días anteriores a hoy con movimiento de caja y sin corte. */
-export function openCashDays(state: Pick<AppState, 'movements' | 'cashCloses'>, today = isoDate()) {
+export function openCashDays(state: Pick<AppState, 'movements' | 'cashCloses'> & Pick<Partial<AppState>, 'settlementOpenings'>, today = isoDate()) {
+  const start = state.settlementOpenings?.[0]?.date ?? ''
   const days = new Set(
-    state.movements.filter((item) => item.date < today && needsClose(item)).map((item) => item.date),
+    state.movements.filter((item) => item.date < today && item.date >= start && needsClose(item)).map((item) => item.date),
   )
   return [...days].filter((day) => !closedOn(state, day)).sort()
 }
